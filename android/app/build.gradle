@@ -1,0 +1,37 @@
+plugins { id 'com.android.application' }
+
+def signingFile = rootProject.file(System.getenv('COCKPIT_SIGNING_PROPERTIES') ?: 'signing.properties')
+def releaseProperties = new Properties()
+if (signingFile.exists()) signingFile.withInputStream { releaseProperties.load(it) }
+
+android {
+    namespace 'io.codexcockpit.app'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'io.codexcockpit.app'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+    signingConfigs {
+        if (signingFile.exists()) {
+            release {
+                storeFile file(releaseProperties['storeFile'])
+                storePassword releaseProperties['storePassword']
+                keyAlias releaseProperties['keyAlias']
+                keyPassword releaseProperties['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signingFile.exists()) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

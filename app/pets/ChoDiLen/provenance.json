@@ -1,0 +1,409 @@
+{
+  "pack": "ChoDiLen",
+  "title": "Người Tuất Vươn Lên",
+  "source_url": "https://t.me/addstickers/ChoDiLen",
+  "source_archive_name": "ChoDiLen.zip",
+  "source_archive_sha256": "e389f9021708b84a44320050d0b7b78989c45e340def2c5d8223aa08fb588cc0",
+  "count": 36,
+  "original_format": "static transparent WebP",
+  "license": "No explicit license or creator attribution supplied in source ZIP or public pack metadata.",
+  "processing": "Originals preserved privately; prepared lossless WebP, 384 x 384 transparent canvas, aspect ratio preserved by pet.prepare_asset.",
+  "files": [
+    {
+      "file": "ChoDiLen-01.webp",
+      "source_bytes": 59378,
+      "source_sha256": "394111ffb9dfbe2f8142f2db9a3aaab68d4082c869660ebc6286acaa03b03bb2",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 122352,
+      "prepared_sha256": "b3e7038470dcee17456ca41ab6db855127c330f380b0734e8c3164413bad01f0"
+    },
+    {
+      "file": "ChoDiLen-02.webp",
+      "source_bytes": 27586,
+      "source_sha256": "65e4d63d620072fec33577a47ea539e8752b2ed32d8456b01c7ff6b45d966b7c",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 68588,
+      "prepared_sha256": "1355f66c769d0bf117e189a72fbb1e3b9fa639c902fd3a58bcbbd16813307d57"
+    },
+    {
+      "file": "ChoDiLen-03.webp",
+      "source_bytes": 32310,
+      "source_sha256": "b225db2e142074516456ea400f72c2aede60bc25a1883411b193918c48e27c94",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 69578,
+      "prepared_sha256": "7feae71fec7066d32945b654f2a893f003d8e6a966e5fb16f51b5e77449b7cb8"
+    },
+    {
+      "file": "ChoDiLen-04.webp",
+      "source_bytes": 37938,
+      "source_sha256": "4e84bacc87635b51c0b4e20de5818b91c71162d8794f17b2a6d06df9d0fbc269",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 70780,
+      "prepared_sha256": "03e5173b3c8a3d772ebea966c7e1c5d0d7ad6e6771bee6d2fc677acd9fc6e771"
+    },
+    {
+      "file": "ChoDiLen-05.webp",
+      "source_bytes": 54216,
+      "source_sha256": "a206d47934df343ff26c96757d3e078aafedfe7ae1f81039a2d1b1d442b59932",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 121534,
+      "prepared_sha256": "8817ab9cef738cfa7536fbed9c2502c8c70e4798e3bb9e7caede97957bdaa8f9"
+    },
+    {
+      "file": "ChoDiLen-06.webp",
+      "source_bytes": 45044,
+      "source_sha256": "63f4be9e56f29c7f4169df6b8bdd0ce51f7b4e2ee9afbd2e54d7ba14b3793050",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 86350,
+      "prepared_sha256": "badaa28cc82707873b5796beb50ce6d3bc090a28403547502345ab7dddd2770b"
+    },
+    {
+      "file": "ChoDiLen-07.webp",
+      "source_bytes": 51990,
+      "source_sha256": "c4f1d37972a546d8bf1598873f3db4a27c9f6c29fdb73ce35eba6df4c044610f",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 108812,
+      "prepared_sha256": "288469026c128873574bafb2d98f20d10fe835b350520eacf4bbe47251cd429c"
+    },
+    {
+      "file": "ChoDiLen-08.webp",
+      "source_bytes": 64518,
+      "source_sha256": "088116c35429c9e6325371fad89bcc53d30e9890a9e8aa5a9d5f533fc40f7576",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 124652,
+      "prepared_sha256": "73c80070c4d35c69611d2d41da8e0183d0d3e84fb25cde703a520b8a92189243"
+    },
+    {
+      "file": "ChoDiLen-09.webp",
+      "source_bytes": 54404,
+      "source_sha256": "09ee3557155e65f39ed1f2b3166d86336952eaea4f287e42360e610dfdbb7ea9",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 97108,
+      "prepared_sha256": "c7314ccff0194627b7fffc2c11a463b6d30aa15081d81dc2a2c7722bef59f025"
+    },
+    {
+      "file": "ChoDiLen-10.webp",
+      "source_bytes": 32276,
+      "source_sha256": "ee961a72dae777e8ae68662cdce950950ad9c0ad7af0fb89ccf0e7013e9bdab7",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 96848,
+      "prepared_sha256": "8ea2a4863ece21d27726bdea829fe2d42fcbf5bf1091f2b46cbb545f0910f1c5"
+    },
+    {
+      "file": "ChoDiLen-11.webp",
+      "source_bytes": 26224,
+      "source_sha256": "78d6be9c85f28d4b953c168433a0583ef13fcc1423cd6d91c7c64ee3664ff0ca",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 84948,
+      "prepared_sha256": "c0c51e8cba3a066c98977b113850a80aa5b0c822f43f5226adc0b9d2a86ecc24"
+    },
+    {
+      "file": "ChoDiLen-12.webp",
+      "source_bytes": 53868,
+      "source_sha256": "0b5ba0cc4cbd559fd183578faf68a57056865f90c96de43a405ef04389b04ebb",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 116318,
+      "prepared_sha256": "e1abcf9ac9dcd0eb98d0c4fd2b982ce142995339a000e214eae8798700412e83"
+    },
+    {
+      "file": "ChoDiLen-13.webp",
+      "source_bytes": 67354,
+      "source_sha256": "dae8ea10cfa09130f01bbb15ee23a350981835d14969159af2b205c345ead322",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 134220,
+      "prepared_sha256": "744722a9d05fee339858f37e6b237e31a68370ba7f7695ad182d8763fcb608af"
+    },
+    {
+      "file": "ChoDiLen-14.webp",
+      "source_bytes": 77636,
+      "source_sha256": "59a51a86d5c2ffac1a439b83a1dbe57583640a76e09f8920293dccc31271af31",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 128196,
+      "prepared_sha256": "86e3da5975828b82aed1963becdd514187680b30986af1b4625d7e1407073b0a"
+    },
+    {
+      "file": "ChoDiLen-15.webp",
+      "source_bytes": 50302,
+      "source_sha256": "7451d73735ecef916d7043d8b418f3f3403d033502b0663b37eded11baabe023",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 115564,
+      "prepared_sha256": "ef2eb576b6e607561c8878acc9070abdaee3492fe3e1fa5ade3ffffb9be1e9be"
+    },
+    {
+      "file": "ChoDiLen-16.webp",
+      "source_bytes": 57376,
+      "source_sha256": "4cb1f016c623fb9e02eceb3e33e181c31c0e637d44b93fc2a18f32563c930932",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 96674,
+      "prepared_sha256": "9c2c032cc878b4e3ffb5d42a1bb629ccaad9281f289c70a70cfa233b31d38c92"
+    },
+    {
+      "file": "ChoDiLen-17.webp",
+      "source_bytes": 34818,
+      "source_sha256": "49f437b5c3ad74a65c421aa76949c711f2665fbcd24eb12488fcde9ab4a2454e",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 79666,
+      "prepared_sha256": "a327a76d99a4a5189c9ecd675e0bb3cee8347549095a3387c7be0b25807cd87f"
+    },
+    {
+      "file": "ChoDiLen-18.webp",
+      "source_bytes": 36396,
+      "source_sha256": "ffbfe92ba173dd3523a38225eb08cc1508812996d9e4f3ea5f702d5841d88054",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 76670,
+      "prepared_sha256": "f0af853230e466ef0c6952b69522fe092ece4c17152d05f4a795e1937fb093e8"
+    },
+    {
+      "file": "ChoDiLen-19.webp",
+      "source_bytes": 40754,
+      "source_sha256": "4b6dcbc69e5ce34f116cbdd3982597293ce9a85e57420f64305e8743632dcd5f",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 98092,
+      "prepared_sha256": "25c978369c0e35f72aa2338dfff0563ba8b643ff78895f78fcc48d8ef746e37d"
+    },
+    {
+      "file": "ChoDiLen-20.webp",
+      "source_bytes": 23356,
+      "source_sha256": "9c6c5f15655da2b15ecbf7a6b5de1384e7beeed4305bb938173f634abd53502b",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 100708,
+      "prepared_sha256": "98cb2240212faa6afb4fa9d171a9634e7259a7891050fd3ce04708a85a233c66"
+    },
+    {
+      "file": "ChoDiLen-21.webp",
+      "source_bytes": 59728,
+      "source_sha256": "f93ed0b6bab400f4d56166aea0b069a973e29b9d534a5fb0bea2b4bb8c864576",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 125592,
+      "prepared_sha256": "c8358fae58be2db1de9fe9be39b30ebf23c53951522945d9f5cacba3a68aaf9c"
+    },
+    {
+      "file": "ChoDiLen-22.webp",
+      "source_bytes": 36804,
+      "source_sha256": "671dda70a7f3201c69424e305c2b892c5634ed103f1a8aa22641cd53432abbd2",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 64746,
+      "prepared_sha256": "a2ef43d7f50dc23bb205803448121a3943a7422d44ec779ded3043151367ead6"
+    },
+    {
+      "file": "ChoDiLen-23.webp",
+      "source_bytes": 43752,
+      "source_sha256": "9c7972e1a26cf16f7de7d16f752ea3490bfc2f19e7cde4c6d6d7f6467072b602",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 86816,
+      "prepared_sha256": "aaffb6c4ccae730e31c1db74c4247a1abd692bc518184640fc78a20d08ca6fe4"
+    },
+    {
+      "file": "ChoDiLen-24.webp",
+      "source_bytes": 41224,
+      "source_sha256": "4c53adbf02de9f2c72c675b20275606ef2f794ed6bf5f0719e331daba1da4fc2",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 90348,
+      "prepared_sha256": "f45c9ed7f28de4dc7e7306d68b7bf9103e08794c8dc19037f28d73eba728629f"
+    },
+    {
+      "file": "ChoDiLen-25.webp",
+      "source_bytes": 48726,
+      "source_sha256": "6dc2a759874fda780154706bb7aebd7145f5c988c48aab7c45a4570407e549dd",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 127572,
+      "prepared_sha256": "49d9fe4f600d470eca5fea4f581e8ef79e4202b88ccaf7f7987f6273cbf2518b"
+    },
+    {
+      "file": "ChoDiLen-26.webp",
+      "source_bytes": 37800,
+      "source_sha256": "862c0e4773ea0ebd813faee6bc412d88a820a611970c27ecda570a9285e817b0",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 75498,
+      "prepared_sha256": "7a1c1f385e4d90b6af4be41328e4a192824487baa7aaaccafc5d7075e9c297dc"
+    },
+    {
+      "file": "ChoDiLen-27.webp",
+      "source_bytes": 30162,
+      "source_sha256": "8e4a6be3515727d7759262e58b029adc4017d8aa096a7857185ba350e934d7eb",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 105704,
+      "prepared_sha256": "fcb2a4fcbb263350d7480f9fdf093cba2add4902b7027df1b27acd074de28030"
+    },
+    {
+      "file": "ChoDiLen-28.webp",
+      "source_bytes": 36010,
+      "source_sha256": "53ad1d9dbec5461a5038e31a083a5726236a7e5d44b38af483899a522c39f0d1",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 98464,
+      "prepared_sha256": "eb426456624d8c37cdf993a1ab92219093bea35765bfe70e64a660753e5f761b"
+    },
+    {
+      "file": "ChoDiLen-29.webp",
+      "source_bytes": 40106,
+      "source_sha256": "411f715c8557cc40ad9787a8e6df6160712887504d80bfb8a08dc297f6fd388f",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 85986,
+      "prepared_sha256": "bda395cb6433b5d04cab1898d3ce211a7367c87fcd74e5a506417d5ad05b6b00"
+    },
+    {
+      "file": "ChoDiLen-30.webp",
+      "source_bytes": 48116,
+      "source_sha256": "d2d004a35dc3479bad11e82f93a57f01a1b87b8ff748250b0b242780083b9a3b",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 114714,
+      "prepared_sha256": "c9a03f09c50c8c6a18e2732be2068bb46be85e46d0f4e682e006aca3e1d5d73b"
+    },
+    {
+      "file": "ChoDiLen-31.webp",
+      "source_bytes": 18220,
+      "source_sha256": "382d6fa6ba37ce8d7cb9e39c29d699da293f3309d723e5430c4ed5578a983446",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 44592,
+      "prepared_sha256": "c90a9810ca4244ab27344073a7c11d1e4e62090ea581faa950d9ca5c3d6bad8b"
+    },
+    {
+      "file": "ChoDiLen-32.webp",
+      "source_bytes": 20468,
+      "source_sha256": "f3918595d145e7c13b2976144f0060fceb7a8395af41f870121f63fd42228b6f",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 58674,
+      "prepared_sha256": "3d99df9e83528eee22f30d2de1f781858f9f557d90758d6c0e5d38921c2ea0ba"
+    },
+    {
+      "file": "ChoDiLen-33.webp",
+      "source_bytes": 29030,
+      "source_sha256": "acc6d5bc6e91e17e62ba0ec72b03b91a66511687bff46fe39740bf1f1d8f4e80",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 66952,
+      "prepared_sha256": "aae2664e70fbf6a4a755f9d1aca7a5cba8eaa4ea303083f4a7ad92278e5a11f9"
+    },
+    {
+      "file": "ChoDiLen-34.webp",
+      "source_bytes": 26540,
+      "source_sha256": "5721f6e80c1d8b2951c7be8835728fabd3acd2fe6db7e6dd0e9800ce49e30e96",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 70208,
+      "prepared_sha256": "701b800a3780fe1bd53a4b9e726a8fdbcc33074d49b044285fa390ea3a111b4a"
+    },
+    {
+      "file": "ChoDiLen-35.webp",
+      "source_bytes": 30856,
+      "source_sha256": "02aa6e7489da26eb23894e9cab41cdf1482916be1aa4fc7ea34e3129f2e2a668",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 73478,
+      "prepared_sha256": "2b53c2e091b24d2573624adc10c0708de17f4fa84f1e55fc03346ba522d8de35"
+    },
+    {
+      "file": "ChoDiLen-36.webp",
+      "source_bytes": 33850,
+      "source_sha256": "6a7e8e05a603553d1db6600d91331917a1d974f56ec8bd7f80c2d56d09cd7d5e",
+      "source_dimensions": [
+        512,
+        512
+      ],
+      "prepared_bytes": 81678,
+      "prepared_sha256": "fa18d5c2bba7d576063a4329dca66bf64a411eaa4291b80e6507bf3a77298119"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "codex-cockpit-tests",
+  "private": true,
+  "scripts": {
+    "test": "node tests/verify_chat_shell.cjs && node tests/verify_monitor_control_ui.cjs"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  }
+}

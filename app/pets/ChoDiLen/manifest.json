@@ -1,0 +1,272 @@
+{
+  "version": 1,
+  "logical_size": 160,
+  "title": "Người Tuất Vươn Lên",
+  "source": "https://t.me/addstickers/ChoDiLen",
+  "characters": [
+    {
+      "id": "nguoi-tuat",
+      "name": "Người Tuất",
+      "states": {
+        "idle": "images/ChoDiLen-02.webp",
+        "running": "images/ChoDiLen-02.webp",
+        "thinking": "images/ChoDiLen-02.webp",
+        "needs_attention": "images/ChoDiLen-02.webp",
+        "done": "images/ChoDiLen-02.webp",
+        "failed": "images/ChoDiLen-02.webp"
+      }
+    },
+    {
+      "id": "chodilen-01",
+      "name": "ChoDiLen 01",
+      "states": {
+        "idle": "images/ChoDiLen-01.webp"
+      }
+    },
+    {
+      "id": "chodilen-02",
+      "name": "ChoDiLen 02",
+      "states": {
+        "idle": "images/ChoDiLen-02.webp"
+      }
+    },
+    {
+      "id": "chodilen-03",
+      "name": "ChoDiLen 03",
+      "states": {
+        "idle": "images/ChoDiLen-03.webp"
+      }
+    },
+    {
+      "id": "chodilen-04",
+      "name": "ChoDiLen 04",
+      "states": {
+        "idle": "images/ChoDiLen-04.webp"
+      }
+    },
+    {
+      "id": "chodilen-05",
+      "name": "ChoDiLen 05",
+      "states": {
+        "idle": "images/ChoDiLen-05.webp"
+      }
+    },
+    {
+      "id": "chodilen-06",
+      "name": "ChoDiLen 06",
+      "states": {
+        "idle": "images/ChoDiLen-06.webp"
+      }
+    },
+    {
+      "id": "chodilen-07",
+      "name": "ChoDiLen 07",
+      "states": {
+        "idle": "images/ChoDiLen-07.webp"
+      }
+    },
+    {
+      "id": "chodilen-08",
+      "name": "ChoDiLen 08",
+      "states": {
+        "idle": "images/ChoDiLen-08.webp"
+      }
+    },
+    {
+      "id": "chodilen-09",
+      "name": "ChoDiLen 09",
+      "states": {
+        "idle": "images/ChoDiLen-09.webp"
+      }
+    },
+    {
+      "id": "chodilen-10",
+      "name": "ChoDiLen 10",
+      "states": {
+        "idle": "images/ChoDiLen-10.webp"
+      }
+    },
+    {
+      "id": "chodilen-11",
+      "name": "ChoDiLen 11",
+      "states": {
+        "idle": "images/ChoDiLen-11.webp"
+      }
+    },
+    {
+      "id": "chodilen-12",
+      "name": "ChoDiLen 12",
+      "states": {
+        "idle": "images/ChoDiLen-12.webp"
+      }
+    },
+    {
+      "id": "chodilen-13",
+      "name": "ChoDiLen 13",
+      "states": {
+        "idle": "images/ChoDiLen-13.webp"
+      }
+    },
+    {
+      "id": "chodilen-14",
+      "name": "ChoDiLen 14",
+      "states": {
+        "idle": "images/ChoDiLen-14.webp"
+      }
+    },
+    {
+      "id": "chodilen-15",
+      "name": "ChoDiLen 15",
+      "states": {
+        "idle": "images/ChoDiLen-15.webp"
+      }
+    },
+    {
+      "id": "chodilen-16",
+      "name": "ChoDiLen 16",
+      "states": {
+        "idle": "images/ChoDiLen-16.webp"
+      }
+    },
+    {
+      "id": "chodilen-17",
+      "name": "ChoDiLen 17",
+      "states": {
+        "idle": "images/ChoDiLen-17.webp"
+      }
+    },
+    {
+      "id": "chodilen-18",
+      "name": "ChoDiLen 18",
+      "states": {
+        "idle": "images/ChoDiLen-18.webp"
+      }
+    },
+    {
+      "id": "chodilen-19",
+      "name": "ChoDiLen 19",
+      "states": {
+        "idle": "images/ChoDiLen-19.webp"
+      }
+    },
+    {
+      "id": "chodilen-20",
+      "name": "ChoDiLen 20",
+      "states": {
+        "idle": "images/ChoDiLen-20.webp"
+      }
+    },
+    {
+      "id": "chodilen-21",
+      "name": "ChoDiLen 21",
+      "states": {
+        "idle": "images/ChoDiLen-21.webp"
+      }
+    },
+    {
+      "id": "chodilen-22",
+      "name": "ChoDiLen 22",
+      "states": {
+        "idle": "images/ChoDiLen-22.webp"
+      }
+    },
+    {
+      "id": "chodilen-23",
+      "name": "ChoDiLen 23",
+      "states": {
+        "idle": "images/ChoDiLen-23.webp"
+      }
+    },
+    {
+      "id": "chodilen-24",
+      "name": "ChoDiLen 24",
+      "states": {
+        "idle": "images/ChoDiLen-24.webp"
+      }
+    },
+    {
+      "id": "chodilen-25",
+      "name": "ChoDiLen 25",
+      "states": {
+        "idle": "images/ChoDiLen-25.webp"
+      }
+    },
+    {
+      "id": "chodilen-26",
+      "name": "ChoDiLen 26",
+      "states": {
+        "idle": "images/ChoDiLen-26.webp"
+      }
+    },
+    {
+      "id": "chodilen-27",
+      "name": "ChoDiLen 27",
+      "states": {
+        "idle": "images/ChoDiLen-27.webp"
+      }
+    },
+    {
+      "id": "chodilen-28",
+      "name": "ChoDiLen 28",
+      "states": {
+        "idle": "images/ChoDiLen-28.webp"
+      }
+    },
+    {
+      "id": "chodilen-29",
+      "name": "ChoDiLen 29",
+      "states": {
+        "idle": "images/ChoDiLen-29.webp"
+      }
+    },
+    {
+      "id": "chodilen-30",
+      "name": "ChoDiLen 30",
+      "states": {
+        "idle": "images/ChoDiLen-30.webp"
+      }
+    },
+    {
+      "id": "chodilen-31",
+      "name": "ChoDiLen 31",
+      "states": {
+        "idle": "images/ChoDiLen-31.webp"
+      }
+    },
+    {
+      "id": "chodilen-32",
+      "name": "ChoDiLen 32",
+      "states": {
+        "idle": "images/ChoDiLen-32.webp"
+      }
+    },
+    {
+      "id": "chodilen-33",
+      "name": "ChoDiLen 33",
+      "states": {
+        "idle": "images/ChoDiLen-33.webp"
+      }
+    },
+    {
+      "id": "chodilen-34",
+      "name": "ChoDiLen 34",
+      "states": {
+        "idle": "images/ChoDiLen-34.webp"
+      }
+    },
+    {
+      "id": "chodilen-35",
+      "name": "ChoDiLen 35",
+      "states": {
+        "idle": "images/ChoDiLen-35.webp"
+      }
+    },
+    {
+      "id": "chodilen-36",
+      "name": "ChoDiLen 36",
+      "states": {
+        "idle": "images/ChoDiLen-36.webp"
+      }
+    }
+  ]
+}

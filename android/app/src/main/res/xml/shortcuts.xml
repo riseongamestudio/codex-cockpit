@@ -1,0 +1,7 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="server" android:enabled="true"
+        android:icon="@drawable/ic_cockpit" android:shortcutShortLabel="@string/server_shortcut">
+        <intent android:action="io.codexcockpit.app.SETUP"
+            android:targetPackage="io.codexcockpit.app" android:targetClass="io.codexcockpit.app.MainActivity" />
+    </shortcut>
+</shortcuts>

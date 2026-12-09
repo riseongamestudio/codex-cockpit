@@ -1,0 +1,199 @@
+"""On-demand GitHub release checks. Never installs, launches, or requests tokens."""
+import json
+import math
+import os
+from pathlib import Path
+import re
+import tempfile
+import threading
+import time
+from urllib.parse import urlsplit
+from urllib.request import build_opener, HTTPRedirectHandler, Request
+
+CURRENT_VERSION = '0.1.0'
+REPOSITORY = 'riseongamestudio/codex-cockpit'
+API_URL = 'https://api.github.com/repos/' + REPOSITORY + '/releases?per_page=20'
+ASSETS = {'windows_url': 'CodexCockpit-windows-x64.zip', 'android_url': 'CodexCockpit-android.apk'}
+_SEMVER = re.compile(r'v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z')
+
+
+def version(value):
+    if not isinstance(value, str) or len(value) > 100:
+        return None
+    match = _SEMVER.fullmatch(value)
+    if not match:
+        return None
+    prerelease = match[4]
+    parts = prerelease.split('.') if prerelease else []
+    if any(part.isdigit() and len(part) > 1 and part.startswith('0') for part in parts):
+        return None
+    # Numeric prerelease identifiers sort before text; a stable release sorts last.
+    suffix = (1,) if not parts else (0, tuple((0, int(part)) if part.isdigit() else (1, part) for part in parts))
+    return (int(match[1]), int(match[2]), int(match[3]), suffix)
+
+
+def channel(value):
+    match = _SEMVER.fullmatch(value) if isinstance(value, str) else None
+    return match[4].split('.')[0] if match and match[4] else None
+
+
+def allowed_url(value, path):
+    if not isinstance(value, str) or len(value) > 500:
+        return None
+    try:
+        url = urlsplit(value)
+        if (url.scheme == 'https' and url.netloc == 'github.com' and url.path == path
+                and not url.query and not url.fragment):
+            return value
+    except ValueError:
+        pass
+    return None
+
+
+def release_info(releases, current=CURRENT_VERSION):
+    if not isinstance(releases, list):
+        raise ValueError('Invalid release response')
+    candidates = []
+    for release in releases[:100]:
+        if not isinstance(release, dict) or release.get('draft'):
+            continue
+        tag = release.get('tag_name')
+        parsed = version(tag)
+        if not parsed or (channel(tag) and channel(tag) != channel(current)):
+            continue
+        if release.get('prerelease') and not channel(tag):
+            continue
+        release_url = allowed_url(release.get('html_url'), '/' + REPOSITORY + '/releases/tag/' + tag)
+        if not release_url:
+            continue
+        result = {'latest': tag[1:] if tag.startswith('v') else tag, 'release_url': release_url,
+                  'windows_url': None, 'android_url': None}
+        assets = release.get('assets', [])
+        for asset in assets if isinstance(assets, list) else []:
+            if not isinstance(asset, dict) or asset.get('state', 'uploaded') != 'uploaded':
+                continue
+            for key, name in ASSETS.items():
+                if asset.get('name') == name:
+                    result[key] = allowed_url(asset.get('browser_download_url'),
+                                              '/' + REPOSITORY + '/releases/download/' + tag + '/' + name)
+        candidates.append((parsed, result))
+    if not candidates:
+        return {'latest': None, 'release_url': None, 'windows_url': None, 'android_url': None}
+    return max(candidates, key=lambda candidate: candidate[0])[1]
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def fetch_releases():
+    request = Request(API_URL, headers={'Accept': 'application/vnd.github+json',
+                                      'User-Agent': 'CodexCockpit/' + CURRENT_VERSION})
+    with build_opener(_NoRedirect()).open(request, timeout=6) as response:
+        if response.geturl() != API_URL:
+            raise ValueError('Unexpected release endpoint')
+        body = response.read(2 * 1024 * 1024 + 1)
+        if len(body) > 2 * 1024 * 1024:
+            raise ValueError('Release response too large')
+        return json.loads(body)
+
+
+class UpdateChecker:
+    CACHE_SECONDS = 6 * 3600
+    FORCE_SECONDS = 60
+
+    def __init__(self, folder=None, current=CURRENT_VERSION, fetcher=fetch_releases, clock=time.time):
+        if version(current) is None:
+            raise ValueError('Invalid current version')
+        self.current, self.fetcher, self.clock = current, fetcher, clock
+        self.folder = Path(folder) if folder is not None else None
+        self.lock = threading.Lock()
+        self._worker = None
+        self._attempted_at = None
+        self.result = {'current': current, 'latest': None, 'available': False, 'checking': False,
+                       'last_checked': None, 'error': '', 'release_url': None,
+                       'windows_url': None, 'android_url': None}
+        self._restore()
+
+    def _restore(self):
+        if self.folder is None:
+            return
+        try:
+            path = self.folder / 'update-check.json'
+            if path.stat().st_size > 64 * 1024:
+                return
+            data = json.loads(path.read_text(encoding='utf-8'))
+            checked = data.get('last_checked')
+            if (data.get('version') != 1 or isinstance(checked, bool) or not isinstance(checked, (int, float))
+                    or not math.isfinite(checked) or not 0 <= checked <= self.clock() + 60):
+                return
+            cached = data.get('release')
+            if not isinstance(cached, dict):
+                return
+            selected = release_info([cached], self.current) if cached else release_info([], self.current)
+            self.result.update(selected, last_checked=checked)
+            if data.get('failed') is True:
+                self.result['error'] = 'Chưa kiểm tra được cập nhật. Thử lại sau.'
+            self.result['available'] = bool(selected['latest'] and version(selected['latest']) > version(self.current)
+                                            and (selected['windows_url'] or selected['android_url']))
+            self._attempted_at = checked
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+
+    def status(self, force=False):
+        with self.lock:
+            now = self.clock()
+            checked = self.result['last_checked']
+            due = checked is None or now - checked >= self.CACHE_SECONDS
+            permitted = self._attempted_at is None or now - self._attempted_at >= self.FORCE_SECONDS
+            if not self.result['checking'] and ((force and permitted) or (not force and due and permitted)):
+                self._attempted_at = now
+                self.result['checking'] = True
+                self._worker = threading.Thread(target=self._check, name='release-check', daemon=True)
+                self._worker.start()
+            return dict(self.result)
+
+    def _check(self):
+        try:
+            selected = release_info(self.fetcher(), self.current)
+            error = ''
+        except Exception:
+            selected = None
+            error = 'Chưa kiểm tra được cập nhật. Thử lại sau.'
+        with self.lock:
+            if selected is not None:
+                self.result.update(selected)
+                self.result['available'] = bool(selected['latest'] and version(selected['latest']) > version(self.current)
+                                                and (selected['windows_url'] or selected['android_url']))
+            self.result.update(checking=False, last_checked=self.clock(), error=error)
+            self._save()
+
+    def _save(self):
+        if self.folder is None:
+            return
+        temporary = None
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            # Persist only the validated GitHub release projection, never HTML,
+            # API headers, environment credentials, or an installer executable.
+            tag = self.result['release_url'].rsplit('/', 1)[-1] if self.result['release_url'] else None
+            release = {'tag_name': tag, 'html_url': self.result['release_url'], 'assets': [
+                {'name': name, 'browser_download_url': self.result[key]}
+                for key, name in ASSETS.items() if self.result[key]]} if tag else {}
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.folder,
+                                             prefix='.update-', suffix='.tmp', delete=False) as output:
+                temporary = output.name
+                json.dump({'version': 1, 'last_checked': self.result['last_checked'], 'release': release,
+                           'failed': bool(self.result['error'])},
+                          output, separators=(',', ':'), allow_nan=False)
+                output.flush()
+            os.replace(temporary, self.folder / 'update-check.json')
+        except (OSError, ValueError, TypeError):
+            pass
+        finally:
+            if temporary:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
