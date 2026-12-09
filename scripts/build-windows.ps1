@@ -22,6 +22,7 @@ if (Test-Path -LiteralPath (Join-Path $repoRoot 'LICENSE')) {
 }
 if (Test-Path -LiteralPath (Join-Path $repoRoot 'Enable-Phone.ps1')) {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'Enable-Phone.ps1') -Destination $outputFolder
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'Enable-Phone.cmd') -Destination $outputFolder
 }
 if (-not $SkipSmoke) {
     & $buildPython scripts/smoke-frozen.py (Join-Path $outputFolder 'CodexCockpit.exe')
