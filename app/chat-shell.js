@@ -41,7 +41,7 @@
   }
  }
  function closeMobileDrawer(){if(mobile()&&drawerOpen())sidebar(false);}
- const appVersion=(navigator.userAgent.match(/CodexCockpitAndroid\/([\w.-]+)/)||[])[1]||'0.1.1';
+ const appVersion=(navigator.userAgent.match(/CodexCockpitAndroid\/([\w.-]+)/)||[])[1]||'0.1.2';
  let updatesStarted=false,updatesBusy=false,updatesTimer,updatesState=null,updatesReturn=null;
  const updatesButton=document.createElement('button');updatesButton.type='button';updatesButton.id='shell-settings';updatesButton.className='shell-icon shell-settings';
  updatesButton.title='Cài đặt';updatesButton.setAttribute('aria-label','Cài đặt');
@@ -261,7 +261,7 @@
   if(readReceipts.size>300)readReceipts.delete(readReceipts.values().next().value);
   window.monitorControl.markRead(id,String(revision)).catch(()=>readReceipts.delete(key));
  }
- function acknowledgeControlled(){const thread=control.threads?.find(item=>item.id===selection);if(thread)acknowledgeRead(thread.id,thread.messages?.at(-1)?.id,thread.status);}
+ function acknowledgeControlled(){const thread=control.threads?.find(item=>item.id===selection),pending=control.pending?.find(item=>item.thread_id===selection&&item.state==='pending');if(thread)acknowledgeRead(thread.id,pending?.key||thread.messages?.at(-1)?.id,thread.status);}
  function detailRendered(session){mount();if(session)acknowledgeRead(session.id,String(session.entries_seen??''),session.status);}
  function mount(){
   if(activePage!=='tasks')return;

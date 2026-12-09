@@ -2,7 +2,7 @@
   "name": "codex-cockpit-tests",
   "private": true,
   "scripts": {
-    "test": "node tests/verify_chat_shell.cjs && node tests/verify_monitor_control_ui.cjs && node tests/verify_monitor_pair_ui.cjs && node tests/verify_pet_picker.cjs"
+    "test": "node tests/verify_chat_shell.cjs && node tests/verify_monitor_control_ui.cjs && node tests/verify_monitor_pair_ui.cjs && node tests/verify_pet_picker.cjs && node tests/verify_external_control_ui.cjs"
   },
   "devDependencies": {
     "jsdom": "26.1.0"

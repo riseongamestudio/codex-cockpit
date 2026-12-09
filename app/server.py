@@ -40,6 +40,7 @@ from updates import UpdateChecker
 from pet import PetManager
 from pet_actions import PetActions
 from pet_notifications import ActivityLedger
+from external_control import ExternalControl
 SESSION_ROOT = Path.home() / ".codex" / "sessions"
 LOCK_ROOT = Path.home() / ".codex" / "thread-writer-locks"
 LOG_DB = Path.home() / ".cockpit_tools" / "codex_local_access_logs.sqlite"
@@ -1422,6 +1423,14 @@ def pet_activity():
         threads = [{'id': item['id'], 'title': item.get('title', 'Chat'), 'status': item.get('status'),
                     'revision': (item.get('messages') or [{}])[-1].get('id', ''), 'request_marker': pending_ids.get(item['id'])}
                    for item in CONTROL.threads.values()]
+    external = globals().get('EXTERNAL')
+    if external:
+        with external.cli.lock:
+            pending_ids.update({item['thread_id']: item.get('key') for item in external.cli.pending.values() if item.get('state') == 'pending'})
+            threads.extend({'id': item['id'], 'title': item.get('title', 'Chat'), 'status': item.get('status'),
+                            'revision': (item.get('messages') or [{}])[-1].get('id', ''),
+                            'request_marker': pending_ids.get(item['id'])}
+                           for item in external.cli.threads.values() if item['id'] not in {row['id'] for row in threads})
     now = time.time()
     with MONITOR.lock:
         sessions = list(MONITOR.files.values())
@@ -1630,6 +1639,8 @@ def control_resume_candidate(thread_id):
 
 
 CONTROL.resume_guard = control_resume_candidate
+EXTERNAL = ExternalControl(CONTROL_FOLDER / 'external-control', ROOT, CONTROL.command[0],
+                           _resume_rollout_metadata, NOTIFIER)
 
 
 _IDENTITY_LOCK = threading.Lock()
@@ -1792,6 +1803,9 @@ class Handler(BaseHTTPRequestHandler):
             csrf = self.headers.get('X-Monitor-CSRF', '')
             if not csrf or not CONTROL_AUTH.check(token, csrf):
                 raise ControlError('Cần ghép nối thiết bị để điều khiển', 401)
+            if route == '/api/control/external/action':
+                self.json(200, EXTERNAL.perform(body))
+                return
             if route == '/api/control/pet':
                 try:
                     self.json(200, PET.update(body))
@@ -1947,6 +1961,17 @@ class Handler(BaseHTTPRequestHandler):
             except ControlError as exc:
                 self.json(exc.status, {'error': str(exc)})
             return
+        if url.path == '/api/control/external/capabilities':
+            try:
+                local, token = self.control_context()
+                if not CONTROL_AUTH.check(token):
+                    raise ControlError('Cần ghép nối thiết bị để điều khiển', 401)
+                query = parse_qs(url.query, max_num_fields=1)
+                thread_id = query.get('thread_id', [''])[0]
+                self.json(200, EXTERNAL.capabilities(thread_id))
+            except ControlError as exc:
+                self.json(exc.status, {'error': str(exc)})
+            return
         if url.path == '/api/control/status':
             try:
                 local, token = self.control_context()
@@ -1969,6 +1994,13 @@ class Handler(BaseHTTPRequestHandler):
                     candidate = control_resume_candidate(thread)
                     version = None
                 value = CONTROL.snapshot(thread_id=thread, summary=query.get('summary', ['1'])[0] == '1', version=version)
+                shared = EXTERNAL.snapshot(thread_id=thread, summary=query.get('summary', ['1'])[0] == '1')
+                if shared.get('threads'):
+                    if value.get('unchanged'):
+                        value = CONTROL.snapshot(thread_id=thread, summary=query.get('summary', ['1'])[0] == '1')
+                    existing = {item['id'] for item in value.get('threads', [])}
+                    value['threads'].extend(item for item in shared['threads'] if item['id'] not in existing)
+                    value['pending'].extend(shared.get('pending', []))
                 value['candidate'] = candidate
                 value['notification_error'] = NOTIFIER.error
                 self.json(200, value)
@@ -2133,6 +2165,7 @@ def main():
             if advertiser:
                 advertiser.stop()
             bindings.close()
+            EXTERNAL.close()
             CONTROL.close()
             NOTIFIER.close()
             MONITOR.stop()

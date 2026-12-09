@@ -23,7 +23,7 @@ def finished(checker):
     assert not checker._worker.is_alive()
     return checker.status()
 
-assert CURRENT_VERSION == '0.1.1'
+assert CURRENT_VERSION == '0.1.2'
 for bad in ['0.1', 'latest', '01.2.3', '1.2.3-01', '1.2.3-', '1.2.3.4', '../1.2.3']:
     assert version(bad) is None
 assert version('1.10.0') > version('1.9.99')

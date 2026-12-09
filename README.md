@@ -39,7 +39,14 @@ Mục **Tất cả phiên** hiển thị lưới thẻ hội thoại; tải thê
 
 Cài đặt có kiểm tra phiên bản GitHub, thông báo có bản mới và tải ZIP/APK đúng nền tảng. Cập nhật thủ công: thoát Cockpit rồi thay bộ Windows; Android cài APK mới bằng cùng khóa ký, giữ dữ liệu.
 
-Các chat Desktop hiện hữu và CLI đang chạy chỉ đọc. Cockpit chỉ gửi/duyệt trên chat mà controller của nó sở hữu; không chiếm kết nối từ ứng dụng khác. Yêu cầu duyệt chỉ có hiệu lực cho đúng chat và yêu cầu còn chờ.
+Chọn **Kết nối phiên đang mở** để kiểm tra khả năng của chat hiện hữu:
+
+- **Codex Desktop:** gửi nguyên văn qua kết nối app-tools đã xác minh. Bản Desktop hiện tại chưa công bố lệnh trả lời câu hỏi/duyệt qua kết nối này. Cần bridge registry từ plugin Claude–Codex Bridge hoặc endpoint do Desktop truyền trong môi trường.
+- **CLI dùng chung daemon:** sau thao tác kết nối rõ ràng, Cockpit đăng ký vào đúng runtime đang nạp để nhận câu hỏi/approval và trả lời bằng protocol thật. Không tự bật daemon, tạo engine khác hoặc tiếp nhận phiên chưa được daemon nạp.
+- **CLI độc lập:** gửi tin nhắn thường vào hàng đợi; biên nhận chỉ xác nhận đã xếp hàng, không xác nhận phiên đã xử lý. Chưa có trả lời/Accept native trên đường hàng đợi.
+- **Chat tạo trong Cockpit:** gửi, trả lời câu hỏi và duyệt yêu cầu theo kết nối controller sở hữu.
+
+Mỗi thao tác có UUID và biên nhận lưu đĩa; mất kết nối khi gửi không gây tự gửi lại. Yêu cầu duyệt phải còn chờ và thuộc đúng chat/kết nối. Xem [giới hạn Desktop](docs/external-desktop-integration.md).
 
 ## Build và kiểm tra
 

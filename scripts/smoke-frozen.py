@@ -52,6 +52,9 @@ with tempfile.TemporaryDirectory(prefix="codex-cockpit-smoke-") as profile:
                                        {"Content-Type": "application/json", "Origin": base})
         with opener.open(login, timeout=5) as response:
             assert json.load(response).get("csrf"), "Local fixture authentication failed"
+        with opener.open(base + "/api/control/external/capabilities?thread_id=00000000-0000-0000-0000-000000000099", timeout=5) as response:
+            external = json.load(response)
+        assert external.get("can_send") is False, "An unknown external fixture must not gain send authority"
         with opener.open(base + "/api/control/pet", timeout=5) as response:
             pets = json.load(response)
         characters = pets.get("characters", [])
@@ -64,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix="codex-cockpit-smoke-") as profile:
         with ThreadPoolExecutor(max_workers=3) as previews:
             list(previews.map(preview, characters))
         print(json.dumps({"result": "PASS", "port": port, "pid": process.pid,
-                          "checks": ["frozen-backend", "empty-profile", "HTML", "static-assets", "state-API", "37-authenticated-pet-previews"]}))
+                          "checks": ["frozen-backend", "empty-profile", "HTML", "static-assets", "state-API", "external-authenticated-capabilities-guard", "37-authenticated-pet-previews"]}))
     finally:
         if process.poll() is None:
             process.terminate()
