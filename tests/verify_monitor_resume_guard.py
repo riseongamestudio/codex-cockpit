@@ -98,6 +98,12 @@ sys.stdin.readline()
         'id': thread_id, 'originator': 'Codex Desktop', 'cwd': temporary}}) + '\n', encoding='utf-8')
     assert m.control_resume_candidate(thread_id)['code'] == 'desktop'
     assert not m.control_resume_candidate(thread_id)['eligible']
+    assert m.control_resume_candidate(thread_id, owned=True)['code'] == 'not_owned'
+    m.CONTROL.threads[thread_id] = {'id':thread_id,'cwd':temporary,'title':'Owned fixture'}
+    assert m.control_resume_candidate(thread_id, owned=True)['eligible'], 'own persisted Desktop-origin chat can resume after release'
+    m.MONITOR.files = {path: CachedSession()}
+    path.unlink()
+    assert m.control_resume_candidate(thread_id, owned=True)['code'] == 'missing_rollout', 'stale overview cache cannot recreate a deleted owned chat'
 
 m.NOTIFIER.close()
 print('PASS resume guard: stale file eligible; active OS writer denied; missing/probe error/desktop denied; indexed cache-evicted ID resolved without cache mutation.')

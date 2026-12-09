@@ -41,7 +41,8 @@ with tempfile.TemporaryDirectory(prefix="codex-cockpit-smoke-") as profile:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Frozen backend did not become ready")
                 time.sleep(.2)
-        for asset in ("/chat-shell.js", "/control.js", "/monitor.svg", "/monitor.ico"):
+        for asset in ("/chat-shell.js", "/chat-shell.css", "/control.js", "/control.css",
+                      "/accounts.js", "/accounts.css", "/chat-filters.js", "/chat-filters.css", "/monitor.svg", "/monitor.ico"):
             with urllib.request.urlopen(base + asset, timeout=5) as response:
                 assert response.status == 200 and response.read(), f"Missing asset {asset}"
         with urllib.request.urlopen(base + "/api/state", timeout=10) as response:

@@ -9,7 +9,8 @@ const css=fs.readFileSync(root+'chat-shell.css','utf8');
  assert.equal(document.compatMode,'CSS1Compat','standards doctype must survive shell generation');
  const styles=[...document.head.querySelectorAll('style,link[rel=stylesheet]')];
  assert.equal(styles.at(-1).getAttribute('href'),'/chat-shell.css','shell overrides belong last in head');
- assert.equal(styles.at(-2).getAttribute('href'),'/control.css','controller stylesheet precedes shell');
+ assert.equal(styles.at(-2).getAttribute('href'),'/accounts.css','account stylesheet precedes shell');
+ assert.equal(styles.at(-3).getAttribute('href'),'/control.css','controller stylesheet precedes account overrides');
  assert.equal(document.body.querySelector('meta,title,style,link[rel=stylesheet]'),null,'BOM/body parsing must not move stylesheet nodes out of head');
  assert(!/animation[^;{}]*infinite|backdrop-filter\s*:|\bfilter\s*:\s*blur/i.test(css),'shell has no perpetual repaint or backdrop blur');
  parsed.window.close();
@@ -17,13 +18,14 @@ const css=fs.readFileSync(root+'chat-shell.css','utf8');
 const ids={a:'00000000-0000-0000-0000-000000000001',b:'00000000-0000-0000-0000-000000000002',c:'00000000-0000-0000-0000-000000000003',desktop:'00000000-0000-0000-0000-000000000004'};
 const now=Date.now()/1000;
 const base={now,loading_sessions:0,pool_health:{weekly_remaining:890,hourly_remaining:1135,auth_errors:2},sessions:[
- {id:ids.a,title:'# Build release ## Context hidden details',cwd:'D:/Project',model:'gpt-test',status:'running',last_activity:now-10},
+ {id:ids.a,title:'# Build release ## Context hidden details',cwd:'D:/Project',model:'gpt-test',status:'running',last_activity:now-10,conversation_preview:[{kind:'user',text:'Please build this release.',sequence:1,timestamp:now-20},{kind:'assistant',text:'Checking release files.',sequence:2,timestamp:now-10}],timeline:[{kind:'group',calls:[],sequence:3}]},
  {id:ids.b,title:'Review changes',cwd:'D:/Other',model:'gpt-test',status:'done',last_activity:now-100},
  {id:ids.desktop,title:'Private desktop',status:'running',last_activity:now,desktop:true},
 ]};
-function setup(mobile=false,url='http://127.0.0.1:8765/',userAgent=''){
+function setup(mobile=false,url='http://127.0.0.1:8765/',userAgent='',storage={}){
  const dom=new JSDOM(html,{url,runScripts:'dangerously',pretendToBeVisual:true}),w=dom.window;
  w.scrollTo=()=>{};
+ for(const [key,value]of Object.entries(storage))w.localStorage.setItem(key,value);
  if(userAgent)Object.defineProperty(w.navigator,'userAgent',{value:userAgent,configurable:true});
  let isMobile=mobile;
  const mql=new w.EventTarget();Object.defineProperty(mql,'matches',{get:()=>isMobile});mql.media='(max-width:760px)';
@@ -48,9 +50,11 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   const d=w.document,app=d.querySelector('.app-shell');
   assert.equal(d.querySelector('.sidebar-brand strong').textContent,'Codex Cockpit');
   assert.equal(d.querySelector('.shell-welcome h2').textContent,'Codex Cockpit');
-  assert.equal(d.getElementById('shell-chat-title').textContent,'Codex Cockpit');
+  assert.equal(d.getElementById('shell-chat-title').textContent,'Tất cả phiên');
+  assert.equal(d.getElementById('overview-workspace').hidden,false,'normal startup opens all sessions');
   assert.equal(d.querySelectorAll('.shell-mark img').length,2,'brand uses the combined Cockpit knot icon');
   assert.equal(d.querySelector('.shell-mark img').getAttribute('src'),'/monitor.png');
+  w.T.setPage('tasks');
   assert.equal(d.querySelector('.sidebar-filter').hidden,true,'search input is not duplicated in the sidebar at rest');
   d.getElementById('shell-search').click();assert.equal(d.querySelector('.sidebar-filter').hidden,false);
   assert.equal(d.activeElement,d.getElementById('search'));
@@ -58,14 +62,21 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   assert.equal(d.querySelector('.sidebar-filter').hidden,true);assert.equal(d.activeElement,d.getElementById('shell-search'));
   d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}));assert.equal(d.querySelector('.sidebar-filter').hidden,false);
   d.getElementById('search').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  w.T.setPage('overview');
   w.chatShell.update(structuredClone(base));
+  const overviewCard=d.querySelector(`#overview-collection [data-session="${ids.a}"]`);
+  assert(overviewCard.querySelector('.feed').textContent.includes('Please build this release.'),'running overview card shows recent user text even when newest timeline unit is a tool');
+  assert(overviewCard.querySelector('.feed').textContent.includes('Checking release files.'),'overview card shows recent assistant text');
   assert.equal(d.querySelectorAll('.chat-list-row').length,2,'desktop source hidden by default');
   assert.equal(d.querySelector('.chat-list-title').textContent,'Build release','title strips appended context');
   assert.equal(d.getElementById('mobile-hourly').textContent,'1.135%','pool sum preserved above 100%');
   assert.equal(d.getElementById('mobile-auth').textContent,'2');
   const a=d.querySelector(`[data-session="${ids.a}"]`);a.focus();
+  let scrollMeasures=0;const feed=overviewCard.querySelector('.feed');
+  Object.defineProperty(feed,'scrollHeight',{get(){scrollMeasures++;return 0;},configurable:true});
   const idleMutations=mutations(w,()=>{for(let i=0;i<20;i++)w.chatShell.update({...structuredClone(base),now:now+i});});
   assert.equal(idleMutations.length,0,'unchanged polls produce zero mutations across the shell');
+  assert.equal(scrollMeasures,0,'unchanged medium snippets do not force scroll geometry measurements');
   assert.equal(d.activeElement,a);assert.equal(d.querySelector(`[data-session="${ids.a}"]`),a);
   a.click();assert.equal(w.T.getSelected(),ids.a);assert.equal(d.getElementById('detail').hidden,false);
   assert.equal(embeds.at(-1).host,'readonly-detail');assert.equal(d.getElementById('shell-chat-title').textContent,'Build release');
@@ -112,7 +123,7 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
 {
  const {dom,w,draft}=setup();
  try{
-  const d=w.document;w.chatShell.update(structuredClone(base));
+  const d=w.document;w.T.setPage('tasks');w.chatShell.update(structuredClone(base));
   const filter=d.getElementById('shell-filter'),panel=d.getElementById('display-panel');
   filter.click();assert.equal(panel.hidden,false,'the opening click must not immediately dismiss its own popover');
   assert.equal(filter.getAttribute('aria-expanded'),'true');assert.equal(d.querySelector('.sidebar-filter').hidden,true,'filters do not force open a duplicate search field');
@@ -133,6 +144,36 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   assert.equal(d.querySelectorAll('#overview-collection .card').length,60);
   d.querySelector('.overview-more').click();assert.equal(d.querySelectorAll('#overview-collection .card').length,120);
   d.querySelector('.overview-more').click();assert.equal(d.querySelectorAll('#overview-collection .card').length,130);assert(d.querySelector('.overview-more').hidden);
+ }finally{dom.window.close();}
+}
+{
+ const {dom,w}=setup(false,'http://127.0.0.1:8765/','',{'monitor-selected-chat':ids.a});
+ try{
+  assert.equal(w.document.getElementById('overview-workspace').hidden,false,'stored chat selection never overrides normal overview startup');
+  assert(!w.T.getSelected());
+  const calls=[];w.fetch=async url=>{calls.push(url);return{ok:true,json:async()=>({})};};
+  const fixture=structuredClone(base);fixture.sessions[0].status='idle';
+  fixture.sessions.push({id:ids.c,title:'Reply with the single word OK.',status:'done',last_activity:now,system_probe:true},
+   {id:'00000000-0000-0000-0000-000000000005',title:'Reply with the single word OK.',status:'done',last_activity:now},
+   {id:'unknown',title:'Log API không có mã hội thoại',status:'unknown',last_activity:now,request_only:true},
+   {id:'00000000-0000-0000-0000-000000000006',title:'Log API · 00000000',status:'unknown',last_activity:now,request_only:true});
+  w.chatShell.update(fixture);
+  assert(w.document.querySelector(`#overview-collection [data-session="${ids.a}"] .feed`).textContent.includes('Checking release files.'),'idle cards retain conversation snippets');
+  assert.equal(w.document.querySelector(`[data-session="${ids.c}"]`),null,'verified probes excluded from normal conversation list');
+  w.dispatchEvent(new w.CustomEvent('monitor-control-state',{detail:{threads:[{id:ids.c,title:'Reply with the single word OK.',status:'disconnected',messages:[]}],pending:[]}}));
+  assert.equal(w.document.querySelector(`[data-session="${ids.c}"]`),null,'controller metadata cannot reintroduce a verified probe');
+  assert(w.document.querySelector('[data-session="00000000-0000-0000-0000-000000000005"]'),'same prompt without verified probe provenance remains visible');
+  assert.equal(w.document.querySelector('[data-session="unknown"]'),null,'unkeyed usage aggregate is not a chat');
+  assert(w.document.querySelector('.chat-list-heading').textContent);
+  assert([...w.document.querySelectorAll('.chat-list-heading')].some(h=>h.textContent==='Chỉ có log API'));
+  assert.equal(calls.filter(url=>String(url).includes('/api/history')||String(url).includes('/api/session')).length,0,'overview snippets do not eagerly request individual history pages');
+ }finally{dom.window.close();}
+}
+for(const hash of ['s','control']){
+ const {dom,w}=setup(false,'http://127.0.0.1:8765/#'+hash+'='+ids.b);
+ try{
+  assert.equal(w.T.getSelected(),ids.b,'explicit notification/chat route preserves exact selected conversation');
+  assert.equal(w.document.getElementById('overview-workspace').hidden,true);
  }finally{dom.window.close();}
 }
 assert(css.includes('@media(max-width:760px)')&&css.includes('.sidebar-open .app-sidebar'));

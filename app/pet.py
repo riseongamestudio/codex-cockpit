@@ -33,6 +33,7 @@ MAX_FPS = 24
 MIN_FRAME_MS = math.ceil(1000 / MAX_FPS)
 MAX_FRAMES = 120
 MAX_CACHE_BYTES = 8 * 1024 * 1024
+MAX_ACTIVITY_BYTES = 128 * 1024
 MAX_INPUT_BYTES = 32 * 1024 * 1024
 MAX_SOURCE_PIXELS = 4 * 1024 * 1024
 MAX_SOURCE_FRAMES = 2000
@@ -74,8 +75,10 @@ class Animation:
             values.append(total)
         return tuple(values)
 
-    def frame_at(self, elapsed_ms):
+    def frame_at(self, elapsed_ms, *, repeat=True):
         """Skip missed frames after a pause; never issue catch-up redraw bursts."""
+        if not repeat and elapsed_ms >= self.duration_ms:
+            return 0, 0
         position = max(0, int(elapsed_ms)) % self.duration_ms
         index = bisect_right(self.boundaries, position)
         return index, max(MIN_FRAME_MS, self.boundaries[index] - position)
@@ -456,6 +459,23 @@ class MONITORINFO(ctypes.Structure):
     _fields_ = [('size', wintypes.DWORD), ('monitor', wintypes.RECT), ('work', wintypes.RECT), ('flags', wintypes.DWORD)]
 
 
+def speech_placement(pet_rect, work_rect, panel_size, scale=1):
+    """Anchor above the artwork; reverse the tail only when the top is crowded."""
+    left, top, right, bottom = work_rect
+    pet_left, pet_top, pet_right, pet_bottom = pet_rect
+    width, height = panel_size
+    margin, gap = round(6 * scale), round(5 * scale)
+    center = (pet_left + pet_right) / 2
+    x = min(max(round(center - width / 2), left + margin), max(left + margin, right - width - margin))
+    head = pet_top + round((pet_bottom - pet_top) * .14)
+    y, side = head - height - gap, 'bottom'
+    if y < top + margin:
+        y, side = pet_bottom + gap, 'top'
+    y = min(max(y, top + margin), max(top + margin, bottom - height - margin))
+    tail = min(max((center - x) / scale, 24), width / scale - 24)
+    return x, y, side, tail
+
+
 class Win32:
     def __init__(self):
         if os.name != 'nt':
@@ -485,6 +505,8 @@ class Win32:
             ('AppendMenuW', B, (H, U, ctypes.c_size_t, wintypes.LPCWSTR)),
             ('TrackPopupMenu', U, (H, U, I, I, I, H, P)), ('DestroyMenu', B, (H,)),
             ('SetForegroundWindow', B, (H,)), ('FindWindowW', H, (wintypes.LPCWSTR, wintypes.LPCWSTR)),
+            ('FindWindowExW', H, (H, H, wintypes.LPCWSTR, wintypes.LPCWSTR)),
+            ('GetWindowThreadProcessId', wintypes.DWORD, (H, ctypes.POINTER(wintypes.DWORD))),
             ('GetSystemMetrics', I, (I,)),
             ('SetWindowTextW', B, (H, wintypes.LPCWSTR)), ('GetWindowTextLengthW', I, (H,)),
             ('GetWindowTextW', I, (H, wintypes.LPWSTR, I)), ('SetFocus', H, (H,)), ('EnableWindow', B, (H, B))]:
@@ -516,6 +538,9 @@ class Win32:
         bind(self.user, 'MonitorFromWindow', H, H, wintypes.DWORD)
         bind(self.user, 'GetMonitorInfoW', B, H, ctypes.POINTER(MONITORINFO))
         bind(self.gdi, 'CreateRoundRectRgn', H, I, I, I, I, I, I)
+        bind(self.gdi, 'CreatePolygonRgn', H, ctypes.POINTER(wintypes.POINT), I, I)
+        bind(self.gdi, 'CombineRgn', I, H, H, H, I)
+        bind(self.gdi, 'Polygon', B, H, ctypes.POINTER(wintypes.POINT), I)
         bind(self.gdi, 'CreatePen', H, I, I, wintypes.DWORD)
         bind(self.gdi, 'RoundRect', B, H, I, I, I, I, I, I)
         bind(self.gdi, 'Ellipse', B, H, I, I, I, I)
@@ -543,6 +568,8 @@ class NativePet:
         self.last_action = None
         self.last_operation = None
         self.panel = None
+        self.speech_toolbar = None
+        self.toolbar_hover = self.toolbar_pressed = None
         self.controls = {}
         self.panel_mode = ''
         self.tray_rows = []
@@ -559,6 +586,7 @@ class NativePet:
         self.panel_small_font = None
         self.tray_scroll = 0
         self.bubble = None
+        self.bubble_tail_side, self.bubble_tail_x = 'bottom', 156
         self.pending_bubble = None
         self.bubble_seen = OrderedDict()
         self.activity_started = False
@@ -651,7 +679,8 @@ class NativePet:
         if not self.visible or self.animation is None:
             return
         animation = self.animation
-        index, remaining = (0, 0) if self.reduced_motion else animation.frame_at((time.monotonic() - self.started_at) * 1000)
+        index, remaining = (0, 0) if self.reduced_motion else animation.frame_at(
+            (time.monotonic() - self.started_at) * 1000, repeat=self.state == 'idle' or self.motion is not None)
         if index != self.last_frame:
             size = (animation.width, animation.height)
             if self.bitmap_size != size:
@@ -700,6 +729,17 @@ class NativePet:
                        user.LoadCursorW(None, ctypes.c_void_p(32512)), self.panel_brush, None, WINDOW_CLASS + '.Controls')
         if not user.RegisterClassW(ctypes.byref(cls)):
             raise ctypes.WinError(ctypes.get_last_error())
+        self.toolbar_callback = WNDPROC(self._toolbar_proc)
+        toolbar_class = WNDCLASS(0, self.toolbar_callback, 0, 0, instance, None,
+                                user.LoadCursorW(None, ctypes.c_void_p(32512)), self.panel_brush, None,
+                                WINDOW_CLASS + '.SpeechToolbar')
+        if not user.RegisterClassW(ctypes.byref(toolbar_class)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        self.speech_toolbar = user.CreateWindowExW(0x80 | 0x08000000 | (8 if self.topmost else 0),
+            WINDOW_CLASS + '.SpeechToolbar', 'Codex Cockpit Pet Toolbar', 0x80000000,
+            0, 0, 132, 36, self.hwnd, None, instance, None)
+        if not self.speech_toolbar:
+            raise ctypes.WinError(ctypes.get_last_error())
         self.panel = user.CreateWindowExW(0x80 | (8 if self.topmost else 0), WINDOW_CLASS + '.Controls',
                                           'Codex Cockpit Quick Chat', 0x80000000,
                                           0, 0, 132, 36, self.hwnd, None, instance, None)
@@ -742,6 +782,8 @@ class NativePet:
         self._position_panel()
         if self.visible:
             user.ShowWindow(self.panel, 4)
+        if self.speech_toolbar:
+            user.ShowWindow(self.speech_toolbar, 4 if self.visible and mode == 'bubble' else 0)
         if mode == 'chat':
             user.SetForegroundWindow(self.panel)
             user.SetFocus(self.controls['edit'])
@@ -752,6 +794,8 @@ class NativePet:
     def _invalidate_panel(self):
         if self.panel:
             self.api.user.InvalidateRect(self.panel, None, False)
+        if self.speech_toolbar and self.panel_mode == 'bubble':
+            self.api.user.InvalidateRect(self.speech_toolbar, None, False)
 
     def _panel_dimensions(self):
         if not self.panel_mode:
@@ -759,9 +803,9 @@ class NativePet:
         if self.panel_mode == 'chat':
             return 312, 190
         if self.panel_mode == 'menu':
-            return 240, 216
+            return 240, 182
         if self.panel_mode == 'bubble':
-            return 312, 100 if self.panel_status else 82
+            return 312, (100 if self.panel_status else 82) + 12
         return 312, max(112, 54 + min(4, len(self.tray_rows)) * 44 + (16 if len(self.tray_rows) > 4 else 0)) + (22 if self.panel_status else 0)
 
     def _position_panel(self):
@@ -780,15 +824,44 @@ class NativePet:
         if monitor and user.GetMonitorInfoW(monitor, ctypes.byref(info)):
             left, top = info.work.left, info.work.top
             screen_width, screen_height = info.work.right-left, info.work.bottom-top
-        x = min(max(rect.left + (rect.right - rect.left - width) // 2, left), left + max(0, screen_width - width))
-        y = rect.bottom + 2
-        if y + height > top + screen_height:
-            y = max(top, rect.top - height - 2)
+        if self.panel_mode == 'bubble':
+            x, y, self.bubble_tail_side, self.bubble_tail_x = speech_placement(
+                (rect.left, rect.top, rect.right, rect.bottom),
+                (left, top, left + screen_width, top + screen_height), (width, height), scale)
+        else:
+            x = min(max(rect.left + (rect.right - rect.left - width) // 2, left), left + max(0, screen_width - width))
+            y = rect.bottom + 2
+            if y + height > top + screen_height:
+                y = max(top, rect.top - height - 2)
         user.SetWindowPos(self.panel, ctypes.c_void_p(-1 if self.topmost else -2), x, y, width, height, 0x10)
         radius = round((18 if not self.panel_mode else 16) * scale)
-        region = self.api.gdi.CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2)
+        body_top = round(12 * scale) if self.panel_mode == 'bubble' and self.bubble_tail_side == 'top' else 0
+        body_bottom = height - round(12 * scale) if self.panel_mode == 'bubble' and self.bubble_tail_side == 'bottom' else height
+        region = self.api.gdi.CreateRoundRectRgn(0, body_top, width + 1, body_bottom + 1, radius * 2, radius * 2)
+        if region and self.panel_mode == 'bubble':
+            center, span = round(self.bubble_tail_x * scale), round(9 * scale)
+            base, tip = (body_bottom - 1, height) if self.bubble_tail_side == 'bottom' else (body_top + 1, 0)
+            points = (wintypes.POINT * 3)(wintypes.POINT(center - span, base),
+                                         wintypes.POINT(center, tip), wintypes.POINT(center + span, base))
+            tail = self.api.gdi.CreatePolygonRgn(points, 3, 1)
+            if tail:
+                self.api.gdi.CombineRgn(region, region, tail, 2)
+                self.api.gdi.DeleteObject(tail)
         if region and not user.SetWindowRgn(self.panel, region, True):
             self.api.gdi.DeleteObject(region)
+        if self.speech_toolbar and self.panel_mode == 'bubble':
+            toolbar_width, toolbar_height = round(132 * scale), round(36 * scale)
+            toolbar_x = min(max(rect.left + (rect.right-rect.left-toolbar_width)//2, left), left+max(0, screen_width-toolbar_width))
+            toolbar_y = rect.bottom + 2
+            if toolbar_y + toolbar_height > top + screen_height:
+                toolbar_y = max(top, rect.top-toolbar_height-2)
+            if toolbar_x < x+width and toolbar_x+toolbar_width > x and toolbar_y < y+height and toolbar_y+toolbar_height > y:
+                toolbar_x = rect.right + 6 if rect.right+6+toolbar_width <= left+screen_width else max(left, rect.left-toolbar_width-6)
+                toolbar_y = min(max(rect.top+(rect.bottom-rect.top-toolbar_height)//2, top), top+max(0, screen_height-toolbar_height))
+            user.SetWindowPos(self.speech_toolbar, ctypes.c_void_p(-1 if self.topmost else -2), toolbar_x, toolbar_y, toolbar_width, toolbar_height, 0x10)
+            toolbar_region = self.api.gdi.CreateRoundRectRgn(0, 0, toolbar_width+1, toolbar_height+1, round(36*scale), round(36*scale))
+            if toolbar_region and not user.SetWindowRgn(self.speech_toolbar, toolbar_region, True):
+                self.api.gdi.DeleteObject(toolbar_region)
 
     def _tray(self, payload):
         rows = payload.get('activity', []) if isinstance(payload, dict) else []
@@ -831,6 +904,11 @@ class NativePet:
         if self.pending_bubble and not any(row['id'] == self.pending_bubble['id'] and row.get('unread') is True for row in rows):
             self.pending_bubble = None
         if fresh:
+            # A new event may react once; repeated polling must not make the
+            # pet dance for the entire duration of a job or unread question.
+            if self.animation and not self.motion:
+                self.started_at, self.last_frame = time.monotonic(), -1
+                self._draw()
             if self.panel_mode in {'chat', 'tray', 'menu'} or not self.visible:
                 self.pending_bubble = dict(fresh[0])
             else:
@@ -934,26 +1012,70 @@ class NativePet:
             self.last_error = type(error).__name__
         return self.api.user.DefWindowProcW(hwnd, message, wparam, lparam)
 
-    def _panel_hit(self, lparam):
+    def _toolbar_proc(self, hwnd, message, wparam, lparam):
+        try:
+            if message == 0xF:
+                self._paint_panel(hwnd, '')
+                return 0
+            if message == 0x14:
+                return 1
+            if message == 0x21:
+                return 3  # MA_NOACTIVATE: toolbar hover/click never steals focus.
+            if message == 0x200:
+                hit = self._panel_hit(lparam, '')
+                if hit != self.toolbar_hover:
+                    self.toolbar_hover = hit
+                    if self.panel_mode == 'bubble':
+                        self._timer(self.BUBBLE_TIMER)
+                    self.api.user.InvalidateRect(hwnd, None, False)
+                tracking = TRACKMOUSEEVENT(ctypes.sizeof(TRACKMOUSEEVENT), 2, hwnd, 0)
+                self.api.user.TrackMouseEvent(ctypes.byref(tracking))
+                return 0
+            if message == 0x2A3:
+                self.toolbar_hover = None
+                if self.panel_mode == 'bubble':
+                    self._timer(self.BUBBLE_TIMER, 6000)
+                self.api.user.InvalidateRect(hwnd, None, False)
+                return 0
+            if message == 0x201:
+                self.toolbar_pressed = self._panel_hit(lparam, '')
+                self.api.user.SetCapture(hwnd)
+                self.api.user.InvalidateRect(hwnd, None, False)
+                return 0
+            if message == 0x202:
+                hit = self._panel_hit(lparam, '')
+                pressed, self.toolbar_pressed = self.toolbar_pressed, None
+                self.api.user.ReleaseCapture()
+                self.api.user.InvalidateRect(hwnd, None, False)
+                if hit == pressed:
+                    self._activate_panel(hit)
+                return 0
+        except Exception as error:
+            self.last_error = type(error).__name__
+        return self.api.user.DefWindowProcW(hwnd, message, wparam, lparam)
+
+    def _panel_hit(self, lparam, mode=None):
+        mode = self.panel_mode if mode is None else mode
         x = ctypes.c_short(lparam & 0xFFFF).value / self.panel_scale
         y = ctypes.c_short((lparam >> 16) & 0xFFFF).value / self.panel_scale
-        if self.panel_mode == 'menu':
+        if mode == 'menu':
             if 212 <= x <= 236 and 4 <= y <= 30:
                 return 'dismiss'
-            if 8 <= x <= 232 and 34 <= y < 204:
+            if 8 <= x <= 232 and 34 <= y < 170:
                 return ('menu', int((y - 34) // 34))
             return None
-        if self.panel_mode == 'bubble':
-            return 'dismiss' if x >= 280 and y <= 30 else 'bubble' if 0 <= x <= 312 and 0 <= y <= 100 else None
-        width = 132 if not self.panel_mode else 312
+        if mode == 'bubble':
+            y -= 12 if self.bubble_tail_side == 'top' else 0
+            return 'dismiss' if 280 <= x <= 312 and 0 <= y <= 30 else 'bubble' if 0 <= x <= 312 and 0 <= y <= (100 if self.panel_status else 82) else None
+        width = 132 if not mode else 312
         start = (width - 132) / 2
         if 3 <= y <= 33:
             for index, name in enumerate(('pencil', 'bell', 'collapse')):
                 if start + 6 + index * 42 <= x <= start + 42 + index * 42:
                     return name
-        if self.panel_mode == 'chat' and 266 <= x <= 298 and 146 <= y <= 180:
+        if mode == 'chat' and 266 <= x <= 298 and 146 <= y <= 180:
             return 'send'
-        if self.panel_mode == 'tray' and 8 <= x <= 304 and 44 <= y < 220:
+        if mode == 'tray' and 8 <= x <= 304 and 44 <= y < 220:
             index = int((y - 44) // 44) + self.tray_scroll
             if index < len(self.tray_rows):
                 return ('row', index)
@@ -980,14 +1102,18 @@ class NativePet:
         elif isinstance(hit, tuple) and hit[0] == 'row' and not self.command_busy:
             self._command({'action': 'open_thread', 'thread_id': self.tray_rows[hit[1]]['id']})
 
-    def _paint_panel(self):
+    def _paint_panel(self, hwnd=None, mode=None):
+        hwnd = self.panel if hwnd is None else hwnd
+        mode = self.panel_mode if mode is None else mode
         user, gdi = self.api.user, self.api.gdi
         paint = PAINTSTRUCT()
-        dc = user.BeginPaint(self.panel, ctypes.byref(paint))
+        dc = user.BeginPaint(hwnd, ctypes.byref(paint))
         if not dc:
             return
         scale = self.panel_scale
-        width, height = self._panel_dimensions()
+        width, height = (132, 36) if mode == "" else self._panel_dimensions()
+        hover = self.toolbar_hover if hwnd == self.speech_toolbar else self.panel_hover
+        pressed = self.toolbar_pressed if hwnd == self.speech_toolbar else self.panel_pressed
         def point(value):
             return round(value * scale)
         def rounded(x, y, w, h, color, radius=10, stroke=None):
@@ -1014,32 +1140,48 @@ class NativePet:
             user.DrawTextW(dc, value, -1, ctypes.byref(rectangle), 0x20 | 0x4 | 0x8000 | (1 if center else 0))
             gdi.SelectObject(dc, previous)
         try:
-            rounded(0, 0, width, height, 0x202020, 18 if not self.panel_mode else 16, 0x383838)
-            if self.panel_mode in {'menu', 'bubble'}:
+            body_top = 12 if mode == 'bubble' and self.bubble_tail_side == 'top' else 0
+            body_height = height - 12 if mode == 'bubble' else height
+            rounded(0, body_top, width, body_height, 0x202020, 18 if not mode else 16, 0x383838)
+            if mode == 'bubble':
+                center = self.bubble_tail_x
+                base, tip = (height - 13, height - 1) if self.bubble_tail_side == 'bottom' else (13, 0)
+                points = (wintypes.POINT * 3)(wintypes.POINT(point(center - 9), point(base)),
+                                             wintypes.POINT(point(center), point(tip)),
+                                             wintypes.POINT(point(center + 9), point(base)))
+                brush, pen = gdi.CreateSolidBrush(0x202020), gdi.CreatePen(0, max(1, point(1)), 0x383838)
+                previous_brush, previous_pen = gdi.SelectObject(dc, brush), gdi.SelectObject(dc, pen)
+                gdi.Polygon(dc, points, 3)
+                gdi.SelectObject(dc, previous_brush)
+                gdi.SelectObject(dc, previous_pen)
+                gdi.DeleteObject(brush)
+                gdi.DeleteObject(pen)
+                lines([(center - 8, base), (center + 8, base)], 0x202020, 2)
+            if mode in {'menu', 'bubble'}:
                 close_x = width - 18
-                lines([(close_x-3, 11), (close_x+3, 17)], 0x999999, 1)
-                lines([(close_x+3, 11), (close_x-3, 17)], 0x999999, 1)
-                if self.panel_mode == 'menu':
+                lines([(close_x-3, body_top+11), (close_x+3, body_top+17)], 0x999999, 1)
+                lines([(close_x+3, body_top+11), (close_x-3, body_top+17)], 0x999999, 1)
+                if mode == 'menu':
                     text(self.panel_status or 'Tùy chọn pet', 14, 7, 190, 20, 0xA5A5A5, small=True)
                     size = {128: 'Nhỏ', 160: 'Vừa', 192: 'Lớn'}.get(self.logical_size, str(self.logical_size))
-                    labels = ['Chọn nhân vật…', 'Kích thước: ' + size + '   ›', ('✓  ' if self.topmost else '') + 'Luôn ở trên', 'Ẩn pet', 'Thoát pet']
+                    labels = ['Chọn nhân vật…', 'Kích thước: ' + size + '   ›', ('✓  ' if self.topmost else '') + 'Luôn ở trên', 'Ẩn pet']
                     for index, label in enumerate(labels):
                         y = 34 + index * 34
-                        if self.panel_hover == ('menu', index) or self.panel_pressed == ('menu', index):
-                            rounded(7, y, 226, 32, 0x3A3A3A if self.panel_pressed else 0x303030, 8)
+                        if hover == ('menu', index) or pressed == ('menu', index):
+                            rounded(7, y, 226, 32, 0x3A3A3A if pressed else 0x303030, 8)
                         text(label, 17, y+4, 210, 25)
                 elif self.bubble:
                     labels = {'needs_attention': 'Cần bạn trả lời', 'blocked': 'Có lỗi cần kiểm tra', 'ready': 'Đã hoàn tất', 'running': 'Đang làm'}
-                    text(labels.get(self.bubble['status'], 'Hoạt động mới'), 15, 10, 260, 22, 0xB8DBC9, small=True)
-                    text(str(self.bubble.get('title') or 'Mở hội thoại để xem'), 15, 37, 282, 27)
+                    text(labels.get(self.bubble['status'], 'Hoạt động mới'), 15, body_top+10, 260, 22, 0xB8DBC9, small=True)
+                    text(str(self.bubble.get('title') or 'Mở hội thoại để xem'), 15, body_top+37, 282, 27)
                     if self.panel_status:
-                        text(self.panel_status, 15, 73, 282, 17, 0xA5A5E2, small=True)
+                        text(self.panel_status, 15, body_top+73, 282, 17, 0xA5A5E2, small=True)
                 return
             start = (width - 132) / 2
             for index, name in enumerate(('pencil', 'bell', 'collapse')):
                 x = start + 6 + index * 42
-                if self.panel_hover == name or self.panel_pressed == name:
-                    rounded(x, 3, 36, 30, 0x414141 if self.panel_pressed == name else 0x303030, 12)
+                if hover == name or pressed == name:
+                    rounded(x, 3, 36, 30, 0x414141 if pressed == name else 0x303030, 12)
                 cx = x + 18
                 if name == 'pencil':
                     lines([(cx-6, 23), (cx-5, 18), (cx+3, 10), (cx+7, 14), (cx-1, 22), (cx-6, 23)])
@@ -1052,22 +1194,22 @@ class NativePet:
                         rounded(cx+3, 5, 13, 13, 0x9EDBC2, 7)
                         text(str(min(9, unread)), cx+3, 4, 13, 14, 0x17251F, small=True, center=True)
                 else:
-                    lines([(cx-5, 16 if not self.panel_mode else 21), (cx, 21 if not self.panel_mode else 16), (cx+5, 16 if not self.panel_mode else 21)])
-            if self.panel_mode == 'chat':
+                    lines([(cx-5, 16 if not mode else 21), (cx, 21 if not mode else 16), (cx+5, 16 if not mode else 21)])
+            if mode == 'chat':
                 text('Chat mới · ngoài dự án', 14, 41, 282, 21, 0xBBBBBB, small=True)
                 rounded(8, 64, 296, 76, 0x282828, 11)
                 rounded(268, 146, 30, 30, 0xE8E8E8 if not self.command_busy else 0x676767, 15)
                 lines([(283, 168), (283, 154), (278, 159)], 0x202020, 1.6)
                 lines([(283, 154), (288, 159)], 0x202020, 1.6)
                 text(self.panel_status or 'Enter để gửi · Shift+Enter xuống dòng', 12, 150, 246, 23, 0x999999, small=True)
-            elif self.panel_mode == 'tray':
+            elif mode == 'tray':
                 labels = {'needs_attention': 'Cần trả lời', 'blocked': 'Bị chặn', 'ready': 'Hoàn tất', 'running': 'Đang chạy'}
                 colors = {'needs_attention': 0x9ECDEF, 'blocked': 0x9B9BE8, 'ready': 0x9EDBC2, 'running': 0xD2BBA5}
                 if not self.tray_rows:
                     text('Chưa có hoạt động mới', 12, 90, 288, 30, 0x999999, center=True)
                 for position, row in enumerate(self.tray_rows[self.tray_scroll:self.tray_scroll+4]):
                     y = 44 + position * 44
-                    if self.panel_hover == ('row', self.tray_scroll + position):
+                    if hover == ('row', self.tray_scroll + position):
                         rounded(8, y, 296, 42, 0x303030, 9)
                     status = row['status']
                     rounded(18, y+18, 6, 6, colors.get(status, 0x999999), 3)
@@ -1078,7 +1220,7 @@ class NativePet:
                 if self.panel_status:
                     text(self.panel_status, 12, height-23, 288, 18, 0xA5A5E2, small=True)
         finally:
-            user.EndPaint(self.panel, ctypes.byref(paint))
+            user.EndPaint(hwnd, ctypes.byref(paint))
 
     def _free_bitmap(self):
         if self.bitmap:
@@ -1109,8 +1251,6 @@ class NativePet:
         elif index == 3:
             self._panel_layout('')
             self.api.user.ShowWindow(self.hwnd, 0)
-        elif index == 4:
-            self.api.user.DestroyWindow(self.hwnd)
 
     def _window_proc(self, hwnd, message, wparam, lparam):
         try:
@@ -1177,6 +1317,8 @@ class NativePet:
                     self._position_panel()
                 if self.panel:
                     self.api.user.ShowWindow(self.panel, 4 if self.visible else 0)
+                    if self.speech_toolbar:
+                        self.api.user.ShowWindow(self.speech_toolbar, 4 if self.visible and self.panel_mode == 'bubble' else 0)
                 return 0
             if message == 3:  # WM_MOVE keeps the companion controls attached.
                 self._position_panel()
@@ -1227,6 +1369,9 @@ class NativePet:
             if message == 0x2E0:  # WM_DPICHANGED
                 dpi = wparam & 0xFFFF
                 self.pixels = max(128, min(384, round(self.logical_size * dpi / 96)))
+                self.panel_scale = dpi / 96
+                self._position_panel()
+                self._invalidate_panel()
                 self._load()
                 return 0
             if message == 0x1A:  # WM_SETTINGCHANGE: respect OS reduced animation.
@@ -1312,6 +1457,10 @@ class NativePet:
             return 0
         finally:
             self.closed = True
+            if self.speech_toolbar and user.IsWindow(self.speech_toolbar):
+                user.DestroyWindow(self.speech_toolbar)
+            if self.panel and user.IsWindow(self.panel):
+                user.DestroyWindow(self.panel)
             if self.hwnd and user.IsWindow(self.hwnd):
                 user.DestroyWindow(self.hwnd)
             self._free_bitmap()
@@ -1353,6 +1502,9 @@ class PetManager:
         self.error = ''
         self.preview_cache = OrderedDict()
         self.preview_bytes = 0
+        self._show_worker = None
+        self._show_pending = False
+        self._show_cancel = threading.Event()
 
     def config(self):
         preferences = PetPreferences(self.folder).data
@@ -1463,11 +1615,78 @@ class PetManager:
             self.error = 'Không mở được thú cưng'
 
     def show(self):
-        if os.name == 'nt':
-            api = Win32()
-            window = api.user.FindWindowW(WINDOW_CLASS, None)
-            if window:
-                api.user.ShowWindow(window, 4)
+        with self.lock:
+            process = self.process
+            if process is None:
+                return
+            if process.poll() is None and self._show_owned_window(process):
+                self._show_pending = False
+                return
+            self._show_pending = True
+            self._show_cancel.clear()
+            self._queue_show_worker()
+
+    def _show_owned_window(self, process):
+        """Never activate another process's pet or a separate QA fixture."""
+        if os.name != 'nt' or not isinstance(getattr(process, 'pid', None), int):
+            return False
+        user = Win32().user
+        previous = None
+        for _ in range(64):
+            window = user.FindWindowExW(None, previous, WINDOW_CLASS, None)
+            if not window:
+                return False
+            owner = wintypes.DWORD()
+            user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+            if owner.value == process.pid:
+                user.ShowWindow(window, 4)
+                return True
+            previous = window
+        return False
+
+    def _queue_show_worker(self):
+        # Caller holds the manager lock. One bounded worker services all clicks;
+        # no lifecycle polling remains after a show completes or is cancelled.
+        if self._show_worker is not None and self._show_worker.is_alive():
+            return
+        self._show_worker = threading.Thread(target=self._await_show, name='pet-show', daemon=True)
+        self._show_worker.start()
+
+    def _await_show(self):
+        deadline = time.monotonic() + 8
+        restarted = False
+        try:
+            while time.monotonic() < deadline:
+                with self.lock:
+                    if not self._show_pending or self._show_cancel.is_set():
+                        return
+                    process = self.process
+                    if process is None or not self.config()['enabled']:
+                        self._show_pending = False
+                        return
+                    if process.poll() is not None:
+                        # Process exit releases its singleton mutex. Start only
+                        # now, once, never concurrently with the retiring child.
+                        if restarted:
+                            self._show_pending = False
+                            self.error = 'Không mở được thú cưng'
+                            return
+                        self._start()
+                        restarted = True
+                        process = self.process
+                    if process is not None and process.poll() is None and self._show_owned_window(process):
+                        self._show_pending = False
+                        return
+                if self._show_cancel.wait(.04):
+                    return
+            with self.lock:
+                self._show_pending = False
+                self.error = 'Thú cưng chưa sẵn sàng. Hãy thử mở lại.'
+        finally:
+            with self.lock:
+                self._show_worker = None
+                if self._show_pending and not self._show_cancel.is_set():
+                    self._queue_show_worker()
 
     def update(self, changes):
         if not isinstance(changes, dict) or set(changes) - {'enabled', 'character', 'reduced_motion', 'show', 'logical_size'}:
@@ -1505,13 +1724,23 @@ class PetManager:
         activity = source.get('activity', []) if isinstance(source, dict) else []
         activity = [{'id': row['id'], 'title': str(row.get('title', ''))[:120], 'status': row['status'],
                      'unread': row.get('unread') is True, 'marker': str(row.get('marker', ''))[:256]}
-                    for row in activity[:64] if isinstance(row, dict) and isinstance(row.get('id'), str)
+                    for row in activity[:64] if isinstance(row, dict) and isinstance(row.get('id'), str) and len(row['id']) <= 128
                     and row.get('status') in {'needs_attention', 'blocked', 'ready', 'running'}] if isinstance(activity, list) else []
-        return {'pet_state': state, 'pet_config': config, 'activity': activity}
+        payload = {'pet_state': state, 'pet_config': config, 'activity': []}
+        size = len(json.dumps(payload).encode('utf-8'))
+        for row in activity:
+            addition = len(json.dumps(row).encode('utf-8')) + (2 if payload['activity'] else 0)
+            if size + addition > MAX_ACTIVITY_BYTES:
+                break
+            payload['activity'].append(row)
+            size += addition
+        return payload
 
     def stop(self):
         """Runtime stop preserves the user's enabled preference for next launch."""
         with self.lock:
+            self._show_pending = False
+            self._show_cancel.set()
             process, self.process = self.process, None
             self.secret = None
             if process is None or process.poll() is not None:
@@ -1524,6 +1753,13 @@ class PetManager:
                 process.wait(timeout=2)
             except OSError:
                 pass
+
+
+def _read_activity(response):
+    raw = response.read(MAX_ACTIVITY_BYTES + 1)
+    if len(raw) > MAX_ACTIVITY_BYTES:
+        raise ValueError('Oversized pet state')
+    return json.loads(raw)
 
 
 def child_main():
@@ -1548,10 +1784,7 @@ def child_main():
             request = Request('http://127.0.0.1:' + str(port) + '/api/control/pet/activity',
                               headers={'X-Cockpit-Pet': key})
             with opener.open(request, timeout=1) as response:
-                raw = response.read(8193)
-                if len(raw) > 8192:
-                    raise ValueError('Oversized pet state')
-                value = json.loads(raw)
+                value = _read_activity(response)
             failures[0] = 0
             return value
         except Exception:

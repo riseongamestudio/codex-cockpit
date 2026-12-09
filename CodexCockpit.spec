@@ -9,7 +9,7 @@ generated.mkdir(parents=True, exist_ok=True)
 # runpy source is also compiled as a module so Analysis follows every launcher import.
 (generated / "desktop_launcher.py").write_bytes((app / "launcher.pyw").read_bytes())
 assets = ["launcher.pyw", "index.html", "control.js", "control.css", "chat-shell.js",
-          "chat-shell.css", "monitor.svg", "monitor.ico", "monitor.png", "toast.ps1"]
+          "chat-shell.css", "accounts.js", "accounts.css", "chat-filters.js", "chat-filters.css", "monitor.svg", "monitor.ico", "monitor.png", "toast.ps1"]
 missing = [name for name in assets if not (app / name).is_file()]
 if missing:
     raise SystemExit("Missing application assets: " + ", ".join(missing))

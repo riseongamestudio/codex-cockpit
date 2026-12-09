@@ -7,7 +7,7 @@ remain controlled by NativePet. Original animated assets keep their animation.
 import math
 
 
-PERIOD_MS = {'idle': 1600, 'running': 920, 'thinking': 1900,
+PERIOD_MS = {'idle': 4400, 'running': 920, 'thinking': 1900,
              'needs_attention': 1500, 'done': 1650, 'failed': 1600,
              'running-left': 920, 'running-right': 920}
 
@@ -61,8 +61,9 @@ def pose(state, phase):
     if state == 'failed':
         shake = math.sin(math.tau * phase * 3) * math.sin(math.pi * phase)
         return .028 * shake, .025 * breath, 1 + .035 * breath, 1 - .08 * breath, -8 * breath + 4 * shake
-    yaw = 180 * math.sin(math.pi * phase) ** 2
-    return .018 * wave, -.025 * breath, turn_scale(yaw), 1 + .025 * breath, 4 * wave
+    # Idle is a resting posture, not another performance loop. Keep the bottom
+    # edge anchored while the artwork breathes; no yaw, hopping or lateral sway.
+    return 0, -.003 * breath, 1, 1 + .006 * breath, 0
 
 
 def animate_still(animation, state, byte_budget):

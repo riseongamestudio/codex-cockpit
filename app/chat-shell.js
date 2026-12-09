@@ -41,7 +41,7 @@
   }
  }
  function closeMobileDrawer(){if(mobile()&&drawerOpen())sidebar(false);}
- const appVersion=(navigator.userAgent.match(/CodexCockpitAndroid\/([\w.-]+)/)||[])[1]||'0.1.3';
+ const appVersion=(navigator.userAgent.match(/CodexCockpitAndroid\/([\w.-]+)/)||[])[1]||'0.1.4';
  let updatesStarted=false,updatesBusy=false,updatesTimer,updatesState=null,updatesReturn=null;
  const updatesButton=document.createElement('button');updatesButton.type='button';updatesButton.id='shell-settings';updatesButton.className='shell-icon shell-settings';
  updatesButton.title='Cài đặt';updatesButton.setAttribute('aria-label','Cài đặt');
@@ -150,34 +150,37 @@
  updatesDialog.addEventListener('cancel',event=>{event.preventDefault();closeSettings();});
  updatesCheck.onclick=()=>checkUpdates(true);
  function searchBox(open,focus=true){
+  if(activePage==='overview'){if(open&&focus){closeMobileDrawer();by('search').focus({preventScroll:true});}return;}
   setHidden(searchRegion,!open);setAttribute(by('shell-search'),'aria-expanded',String(open));
   if(open&&focus){if(mobile())sidebar(true);by('search').focus({preventScroll:true});}
  }
  function stateOf(session){return pendingIds.has(session.id)?'waiting':session.status;}
  function choose(id){
   if(!/^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|unknown)$/.test(id))return;
-  const alreadySelected=selection===id&&activePage==='tasks';
-  if(activePage==='overview')applyPage('tasks');else setPage('tasks');if(!alreadySelected)openTask(id);
+  const alreadySelected=selection===id&&(activePage==='tasks'||overviewIsSplit());
+  if(!overviewIsSplit()){if(activePage==='overview')applyPage('tasks');else setPage('tasks');}if(!alreadySelected)openTask(id);
   closeMobileDrawer();
  }
  function rebuildKnown(){
   pendingIds=new Set((control.pending||[]).map(request=>request.thread_id));
-  const map=new Map((data?.sessions||[]).filter(s=>!s.desktop||settings.source==='all').map(s=>[s.id,s]));
+  const map=new Map((data?.sessions||[]).filter(s=>!s.system_probe&&!(s.request_only&&s.id==='unknown')&&(!s.desktop||settings.source==='all')).map(s=>[s.id,s]));
   for(const thread of control.threads||[]){
+   if(!pendingIds.has(thread.id)&&data?.sessions?.some(session=>session.id===thread.id&&session.system_probe))continue;
    const previous=map.get(thread.id);
    if(!firstSeen.has(thread.id))firstSeen.set(thread.id,thread.created_at||data?.now||Date.now()/1000);
    // The rail projects metadata only; it does not duplicate controller messages.
    map.set(thread.id,{...(previous||{}),id:thread.id,cwd:thread.cwd,title:thread.title||previous?.title,
-    status:thread.status,model:thread.model||previous?.model,controlled:true,local:true,
+    status:thread.status,model:thread.model||previous?.model,controlled:true,local:true,request_only:false,
     last_activity:previous?.last_activity||thread.last_activity||firstSeen.get(thread.id)});
   }
   known=[...map.values()].filter(s=>s.title&&!/^Đang đọc nội dung/.test(s.title));
   known.sort((a,b)=>(pendingIds.has(b.id)?1:0)-(pendingIds.has(a.id)?1:0)||
-   (b.last_activity||0)-(a.last_activity||0)||a.id.localeCompare(b.id));
+   compareSessions(a,b,settings.sort,data?.now||Date.now()/1000));
  }
  function filteredSessions(){
   const search=settings.search.trim().toLocaleLowerCase('vi'),now=data?.now||Date.now()/1000;
   return known.filter(session=>{
+   if(window.chatFilters&&!window.chatFilters.matches(session))return false;
    if(search&&![session.title,session.cwd,session.id,session.model].join(' ').toLocaleLowerCase('vi').includes(search))return false;
    const state=stateOf(session),recent=['done','stopped'].includes(state)&&now-session.last_activity<=1800;
    return pendingIds.has(session.id)||settings.status==='all'||
@@ -185,10 +188,14 @@
     settings.status==='running'&&state==='running'||settings.status==='idle'&&state==='idle'||settings.status==='recent'&&recent;
   });
  }
- function sectionOf(session){if(pendingIds.has(session.id))return 'Cần bạn trả lời';
+ function sectionOf(session){if(session.request_only)return 'Chỉ có log API';if(pendingIds.has(session.id))return 'Cần bạn trả lời';
+  if(settings.group==='project')return session.project||session.cwd?.replace(/\\/g,'/').split('/').at(-1)||'Không rõ dự án';
+  if(settings.group==='model')return session.model||'Không rõ model';
+  if(settings.group==='status')return labels[stateOf(session)]||stateOf(session);
+  if(settings.group==='account')return session.current_account||'Chưa có tài khoản';
   return (data?.now||Date.now()/1000)-(session.last_activity||0)<86400?'Gần đây':'Trước đó';}
  function update(next){
-  data=next;rebuildKnown();renderList();renderOverview();
+  data=next;rebuildKnown();window.chatFilters?.update({accounts:next.accounts||[],sessions:known});renderList();renderOverview();
   const health=next.pool_health||{},percent=value=>value==null?'—':numberFormat.format(value)+'%';
   setText(by('mobile-weekly'),percent(health.weekly_remaining));setText(by('mobile-hourly'),percent(health.hourly_remaining));
   setText(by('mobile-auth'),String(health.auth_errors??'—'));
@@ -256,7 +263,7 @@
   mount();renderList();renderHeader();}
  const readReceipts=new Set();
  function acknowledgeRead(id,revision,status){
-  if(document.hidden||activePage!=='tasks'||id!==selection||!revision||!window.monitorControl?.markRead)return;
+  if(document.hidden||activePage!=='tasks'&&!overviewIsSplit()||id!==selection||!revision||!window.monitorControl?.markRead)return;
   const key=id+':'+revision+':'+status;if(readReceipts.has(key))return;readReceipts.add(key);
   if(readReceipts.size>300)readReceipts.delete(readReceipts.values().next().value);
   window.monitorControl.markRead(id,String(revision)).catch(()=>readReceipts.delete(key));
@@ -264,7 +271,7 @@
  function acknowledgeControlled(){const thread=control.threads?.find(item=>item.id===selection),pending=control.pending?.find(item=>item.thread_id===selection&&item.state==='pending');if(thread)acknowledgeRead(thread.id,pending?.key||thread.messages?.at(-1)?.id,thread.status);}
  function detailRendered(session){mount();if(session)acknowledgeRead(session.id,String(session.entries_seen??''),session.status);}
  function mount(){
-  if(activePage!=='tasks')return;
+  if(activePage!=='tasks'&&!overviewIsSplit())return;
   const owned=!!window.monitorControl?.owns(selection),show=!!selection;
   setHidden(by('shell-welcome'),show);setHidden(by('detail'),!show||owned);
   setHidden(by('controlled-detail'),!show||!owned);setHidden(by('readonly-detail'),!show||owned);
@@ -281,28 +288,55 @@
  const overviewCount=document.createElement('span');overviewCount.className='overview-count';overviewCount.setAttribute('role','status');overviewHeading.append(overviewTitle,overviewCount);
  const overviewCards=document.createElement('div');overviewCards.className='overview-collection';overviewCards.id='overview-collection';
  const overviewMore=document.createElement('button');overviewMore.type='button';overviewMore.className='overview-more';overviewMore.textContent='Xem thêm phiên';
- overview.append(overviewHeading,overviewCards,overviewMore);by('workspace').after(overview);
- let overviewDensity='medium';try{overviewDensity=localStorage.getItem('monitor-overview-density')||'medium';}catch{}
+ const overviewToolbar=document.createElement('div');overviewToolbar.className='overview-toolbar';overviewToolbar.setAttribute('aria-label','Tùy chọn hiển thị phiên');
+ const overviewBody=document.createElement('div');overviewBody.className='overview-content';
+ const overviewList=document.createElement('div');overviewList.className='overview-list';overviewList.append(overviewCards,overviewMore);overviewBody.append(overviewList);
+ overview.append(overviewHeading,overviewToolbar,overviewBody);by('workspace').after(overview);
+ const originalToolbar=document.querySelector('.toolbar'),searchLabel=by('search').closest('label');
+ const overviewLabels=['status','group','sort','view','density','window','source'].map(id=>by(id).closest('label'));
+ const displayPanel=by('display-panel');
+ let savedToolbar={};try{savedToolbar=JSON.parse(localStorage.getItem('codex-monitor-toolbar')||'{}');}catch{}
+ if(!savedToolbar||typeof savedToolbar!=='object'||Array.isArray(savedToolbar))savedToolbar={};
+ let overviewView=savedToolbar.view||'wall',overviewDensity=savedToolbar.density||'medium';
+ try{overviewView=localStorage.getItem('monitor-overview-view')||overviewView;overviewDensity=localStorage.getItem('monitor-overview-density')||overviewDensity;}catch{}
+ if(!['wall','rows','split'].includes(overviewView))overviewView='wall';
  if(!['compact','medium','full'].includes(overviewDensity))overviewDensity='medium';
+ function overviewIsSplit(){return activePage==='overview'&&settings.view==='split';}
+ function layoutOverview(){
+  const shown=activePage==='overview',workspace=by('workspace'),split=overviewIsSplit();
+  if(shown){
+   if(searchLabel.parentElement!==overviewToolbar)overviewToolbar.append(searchLabel,...overviewLabels);
+   setAttribute(by('search'),'placeholder','Tìm phiên, dự án, tài khoản…');
+  }else if(searchLabel.parentElement===overviewToolbar){
+   originalToolbar.prepend(searchLabel);displayPanel.prepend(...overviewLabels);
+  }
+  window.chatFilters?.mount(shown?overviewToolbar:displayPanel);
+  setClass(overviewBody,'overview-content '+(settings.view==='wall'?'wall':'rows')+(split?' split':''));
+  setAttribute(overview,'data-view',settings.view);setAttribute(overview,'data-density',settings.density);
+  if(split){if(workspace.parentElement!==overviewBody)overviewBody.append(workspace);setHidden(workspace,false);}
+  else if(workspace.parentElement===overviewBody){overview.before(workspace);setHidden(workspace,activePage!=='tasks');}
+ }
  function renderOverview(){
   if(activePage!=='overview'||!data)return;
+  layoutOverview();
   renderCollection({...data,accounts:data.accounts||[],sessions:known},overviewCards);
-  const count=filteredSessions().length,shown=Math.min(settings.wallLimit||60,count);
+  const count=filterSessions(known,settings,data.now).length,shown=settings.view==='wall'?Math.min(settings.wallLimit||60,count):count;
   setText(overviewCount,shown<count?shown+' / '+count+' phiên':count+' phiên');setHidden(overviewMore,shown>=count);
+  if(overviewIsSplit())mount();
  }
  overviewMore.onclick=()=>{settings.wallLimit=(settings.wallLimit||60)+60;renderOverview();if(settings.density==='full')refresh();};
  if(window.IntersectionObserver){const observer=new IntersectionObserver(entries=>{if(activePage==='overview'&&!overviewMore.hidden&&entries.some(entry=>entry.isIntersecting))overviewMore.click();},{root:overview,rootMargin:'900px 0px'});observer.observe(overviewMore);}
- overviewButton.onclick=()=>{setPage('overview');refresh();};
+ overviewButton.onclick=()=>{if(activePage==='overview')refresh();else setPage('overview');};
  const originalOpenTask=openTask;
- openTask=function(id,trigger){if(activePage==='overview'){choose(id);return;}return originalOpenTask(id,trigger);};
+ openTask=function(id,trigger){if(activePage==='overview'&&!overviewIsSplit()){choose(id);return;}return originalOpenTask(id,trigger);};
  const originalApplyPage=applyPage;
  applyPage=function(name){
-  if(activePage==='overview')overviewDensity=settings.density;
-  settings.view=name==='overview'?'wall':'split';settings.density=name==='overview'?overviewDensity:'compact';
+  if(activePage==='overview'){overviewView=settings.view;overviewDensity=settings.density;}
+  settings.view=name==='overview'?overviewView:'split';settings.density=name==='overview'?overviewDensity:'compact';
   by('view').value=settings.view;by('density').value=settings.density;applyView();
   originalApplyPage(name);setHidden(overview,name!=='overview');overviewButton.classList.toggle('active',name==='overview');
-  if(name==='overview'){overviewButton.setAttribute('aria-current','page');renderOverview();}else overviewButton.removeAttribute('aria-current');
-  app.classList.toggle('overview-page',name==='overview');setHidden(document.querySelector('.toolbar'),false);
+  if(name==='overview'){overviewButton.setAttribute('aria-current','page');renderOverview();epoch++;queueMicrotask(()=>refresh());}else overviewButton.removeAttribute('aria-current');
+  app.classList.toggle('overview-page',name==='overview');setHidden(document.querySelector('.toolbar'),false);layoutOverview();
   setHidden(by('shell-chat-model'),name!=='tasks');setHidden(document.querySelector('.shell-footer'),name!=='tasks');
   if(name==='tasks')mount();renderHeader();closeMobileDrawer();};
  const newChat=()=>{closeMobileDrawer();window.monitorControl?.newChat();};
@@ -313,11 +347,16 @@
  const filterAnchor=by('shell-filter').parentElement;filterAnchor.classList.add('display-control');filterAnchor.append(by('display-panel'));
  setAttribute(by('shell-filter'),'aria-controls','display-panel');setAttribute(by('shell-filter'),'aria-expanded','false');
  by('shell-filter').onclick=()=>{
+  if(activePage==='overview'){closeMobileDrawer();by('sort').focus({preventScroll:true});return;}
   const panel=by('display-panel'),open=panel.hidden;
   if(open){const bounds=filterAnchor.getBoundingClientRect();panel.style.maxHeight=Math.max(120,window.innerHeight-bounds.bottom-16)+'px';}
   toggleDisplay(open);
  };
- by('density').addEventListener('change',()=>{if(activePage==='overview'){overviewDensity=settings.density;try{localStorage.setItem('monitor-overview-density',overviewDensity);}catch{}}});
+ for(const key of ['view','density'])by(key).addEventListener('change',()=>{if(activePage==='overview'){
+  overviewView=settings.view;overviewDensity=settings.density;
+  try{localStorage.setItem('monitor-overview-view',overviewView);localStorage.setItem('monitor-overview-density',overviewDensity);}catch{}
+  layoutOverview();renderOverview();
+ }});
  by('shell-phone').onclick=()=>window.monitorControl?.pairPhone();
  by('shell-chat-info').onclick=()=>by('workspace').classList.toggle('show-chat-info');
  setAttribute(by('sidebar-open'),'aria-controls','app-sidebar');
@@ -332,6 +371,9 @@
   if(event.key==='Escape'&&!searchRegion.hidden&&by('display-panel').hidden&&!by('search').value){
    searchBox(false,false);by('shell-search').focus({preventScroll:true});event.preventDefault();event.stopPropagation();
   }
+  if(event.key==='Escape'&&activePage==='overview'&&document.activeElement===by('search')&&!by('search').value){
+   by('shell-search').focus({preventScroll:true});event.preventDefault();event.stopPropagation();
+  }
  },true);
  document.addEventListener('keydown',event=>{
   if(updatesDialog.open)return;
@@ -345,7 +387,8 @@
    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
   }
  });
- window.addEventListener('monitor-control-state',event=>{control=event.detail;rebuildKnown();renderList();mount();renderOverview();renderHeader();queueMicrotask(()=>{if(document){decorateComposer();acknowledgeControlled();}});initialUpdates();});
+ window.addEventListener('monitor-control-state',event=>{control=event.detail;rebuildKnown();window.chatFilters?.update({accounts:data?.accounts||[],sessions:known});renderList();mount();renderOverview();renderHeader();queueMicrotask(()=>{if(document){decorateComposer();acknowledgeControlled();}});initialUpdates();});
+ window.addEventListener('chat-filters-change',()=>{renderList();renderOverview();});
  window.addEventListener('monitor-control-select',event=>choose(event.detail.thread_id));
  function viewport(){
   if(!document||!document.documentElement)return;
@@ -362,15 +405,14 @@
  window.visualViewport?.addEventListener('resize',viewport);window.addEventListener('resize',viewport);
  document.addEventListener('focusin',viewport);document.addEventListener('focusout',()=>queueMicrotask(viewport));
  mobileQuery.addEventListener?.('change',breakpoint);
- settings.view='split';settings.group='none';settings.status='all';settings.density='compact';
+ settings.view='split';settings.density='compact';if(!Object.hasOwn(savedToolbar,'status'))settings.status='all';
  for(const key of ['view','group','status','density'])by(key).value=settings[key];
- window.chatShell={update,select,detailRendered,choose};
+ window.chatShell={update,select,detailRendered,choose,selectedContext:()=>{const session=activePage==='tasks'?known.find(s=>s.id===selection):null;return session?.cwd?{cwd:session.cwd,project:session.project||''}:null;}};
  initializeBrand();
  searchBox(!!settings.search,false);
  if(window.monitorControl)control=window.monitorControl.getState();rebuildKnown();breakpoint();
  window.removeEventListener('hashchange',readHash);
  readHash=function(){const params=new URLSearchParams(location.hash.slice(1));if(params.get('settings')==='pet'){updatesButton.click();petSection.scrollIntoView?.({block:'start'});return;}const id=params.get('s')||params.get('control');if(id)choose(id);};
  window.addEventListener('hashchange',readHash);
- startMonitor();mount();
- if(!selection)try{const saved=localStorage.getItem('monitor-selected-chat');if(saved&&/^[0-9a-f-]{36}$/.test(saved))choose(saved);}catch{}
+ startMonitor();if(!selection)applyPage('overview');else mount();
 })();

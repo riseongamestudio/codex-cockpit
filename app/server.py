@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+from functools import lru_cache
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
@@ -48,6 +49,27 @@ MAX_TEXT = 4000
 MAX_ENTRIES = 300
 MAX_LINE = 2 * 1024 * 1024
 WINDOWS = {"1h", "today", "24h", "2d"}
+HEALTH_PROBE_PROMPT = 'Reply with the single word OK.'
+
+
+@lru_cache(maxsize=32)
+def verified_probe_directory(cwd):
+    """Only the known scratchpad retry helpers establish a probe origin."""
+    normalized = str(cwd).replace('\\', '/').rstrip('/')
+    if not re.search(r'/temp/claude/[a-f0-9]+/[a-f0-9-]+/scratchpad/codex$', normalized, re.I):
+        return False
+    for name in ('run-job.sh', 'resume-job.sh', 'wait-resume.sh'):
+        try:
+            file = Path(cwd) / name
+            if file.is_symlink() or file.stat().st_size > 65536:
+                continue
+            for line in file.read_text(encoding='utf-8').splitlines():
+                if ('until echo "' + HEALTH_PROBE_PROMPT + '"' in line
+                        and 'codex exec' in line and '-s read-only' in line):
+                    return True
+        except (OSError, UnicodeError):
+            pass
+    return False
 # Only a loopback reverse proxy may use explicitly configured tailnet hostnames.
 REMOTE_PROXY_HOSTS = set()
 for remote_config in [ROOT / 'remote-access.json', Path(os.environ.get('LOCALAPPDATA', str(ROOT))) / 'CodexPoolMonitor/remote-access.json']:
@@ -192,6 +214,8 @@ class Session:
         self.cwd = ""
         self.originator = ""
         self.source = ""
+        self.agent_name = ""
+        self.parent_id = ""
         self.model = ""
         self.start = 0
         self.last_event = 0
@@ -202,12 +226,14 @@ class Session:
         self.unkeyed_active = False
         self.completed = False
         self.timeline = deque(maxlen=MAX_ENTRIES)
+        self.conversation_tail = ()
         self.entry_offsets = array('Q')
         self.line_offset = None
         self.tool_count = 0
         self.history_version = str(time.time_ns())
         self.feed_cache = None
         self.feed_status = None
+        self.preview_cache = None
         self.entries_seen = 0
         self.skipped = 0
         self.duplicates = {}
@@ -230,6 +256,8 @@ class Session:
             self.tool_count += 1
         self.timeline.append({"kind": kind, "text": text, "timestamp": ts,
                               "sequence": self.entries_seen, **extra})
+        if kind in {'user', 'assistant'}:
+            self.conversation_tail = (*self.conversation_tail[-1:], dict(self.timeline[-1]))
 
     def consume(self, item):
         if not isinstance(item, dict):
@@ -246,12 +274,20 @@ class Session:
         self.last_event = max(self.last_event, ts)
         kind = item.get("type")
         if kind == "session_meta":
-            if isinstance(p.get("id"), str) and ID_PATTERN.fullmatch(p["id"]):
-                self.id = p["id"]
+            # Forked/subagent rollouts also contain inherited parent session_meta.
+            # The file's owner remains authoritative throughout its full history.
+            if p.get('id') != self.id:
+                return
             self.cwd = safe_text(p.get("cwd"), 1000)
             self.originator = safe_text(p.get("originator"), 100)
             source = p.get("source")
             self.source = source if isinstance(source, str) else "subagent" if isinstance(source, dict) else ""
+            subagent = source.get('subagent') if isinstance(source, dict) else None
+            spawn = subagent.get('thread_spawn', {}) if isinstance(subagent, dict) else {}
+            if not isinstance(spawn, dict):
+                spawn = {}
+            self.agent_name = safe_text(p.get('agent_nickname') or spawn.get('agent_nickname'), 100)
+            self.parent_id = safe_text(p.get('forked_from_id') or spawn.get('parent_thread_id'), 100)
             self.start = stamp(p.get("timestamp"), ts)
         elif kind == "turn_context":
             self.cwd = safe_text(p.get("cwd") or self.cwd, 1000)
@@ -464,9 +500,13 @@ class Session:
             "done" if self.completed and not active else "stopped")
         if not self.caught_up:
             status = "loading"
-        return {"id": self.id, "title": self.title or ("Đang đọc nội dung phiên…" if not self.caught_up else "Chưa có lời nhắn người dùng"),
+        title = ('Agent · ' + self.agent_name) if self.source == 'subagent' and self.agent_name else self.title
+        probe = (self.title == HEALTH_PROBE_PROMPT and self.originator == 'codex_exec'
+                 and self.source == 'exec' and verified_probe_directory(self.cwd))
+        return {"id": self.id, "title": title or ("Đang đọc nội dung phiên…" if not self.caught_up else "Chưa có lời nhắn người dùng"),
                 "cwd": self.cwd, "project": self.cwd.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1],
                 "originator": self.originator, "source": self.source,
+                "agent_name": self.agent_name, "parent_id": self.parent_id, "system_probe": probe,
                 "desktop": self.originator.casefold().startswith("codex desktop"), "model": self.model,
                 "start": self.start, "turn_start": self.turn_start, "last_activity": self.fresh(),
                 "status": status, "lock_present": locked, "rollout_activity": self.last_event,
@@ -482,9 +522,9 @@ class SessionCache:
     """
     MAGIC = b"CCSESS01"
     # Bump when consume()/preview metadata semantics change, not just file layout.
-    VERSION = 1
+    VERSION = 2
     MAX_BYTES = 64 * 1024 * 1024
-    FIELDS = ("id", "title", "cwd", "originator", "source", "model", "start",
+    FIELDS = ("id", "title", "cwd", "originator", "source", "agent_name", "parent_id", "conversation_tail", "model", "start",
               "last_event", "last_assistant", "turn_start", "last_turn_final",
               "unkeyed_active", "completed", "tool_count", "history_version",
               "entries_seen", "skipped")
@@ -519,7 +559,7 @@ class SessionCache:
                 return None
             data = json.loads(blob[44:44 + length])
             offset = data["offset"]
-            if (data["version"] != self.VERSION or data["path"] != str(path.resolve())
+            if (data["version"] not in {1, self.VERSION} or data["path"] != str(path.resolve())
                     or data["identity"] != [stat.st_dev, stat.st_ino]
                     or not isinstance(offset, int) or not 0 <= offset <= data["source_size"] <= stat.st_size
                     or stat.st_mtime_ns < data["mtime_ns"]
@@ -537,11 +577,25 @@ class SessionCache:
                 return None
             session = Session(path, stat)
             for key in self.FIELDS:
-                setattr(session, key, state[key])
+                if key in state:
+                    setattr(session, key, state[key])
             session.offset = offset
             session.mtime = data["mtime"]
             session.entry_offsets = index
             session.timeline = deque(data["timeline"], maxlen=MAX_ENTRIES)
+            if data['version'] == 1:
+                # Preserve the complete offset index/checkpoint. Legacy caches may
+                # carry inherited parent metadata; repair from the bounded first
+                # header instead of replaying gigabytes of source history.
+                session.id = path.stem[-36:]
+                with path.open('rb') as source:
+                    header = source.readline(MAX_LINE + 1)
+                if len(header) <= MAX_LINE:
+                    record = json.loads(header)
+                    if record.get('type') == 'session_meta':
+                        session.consume(record)
+                session.conversation_tail = tuple(dict(entry) for entry in session.timeline
+                                                  if entry['kind'] in {'user', 'assistant'})[-2:]
             session.active_turns = set(data["active_turns"])
             session.duplicates = {k: (bytes.fromhex(v[0]), v[1]) for k, v in data["duplicates"].items()}
             session.caught_up = offset == stat.st_size
@@ -1000,6 +1054,7 @@ class Monitor:
                 if old_offset != session.offset or not published.feed_cache or published.feed_status != status:
                     published.feed_cache = None
                     published.feed_cache = {1: self.feed(published, 1)}
+                    published.preview_cache = self.conversation_preview(published)
                     published.feed_status = status
                 with self.lock:
                     self.files[session.path] = published
@@ -1045,6 +1100,7 @@ class Monitor:
         def facts():
             result = counters(rows)
             result["accounts"] = sorted({r["account"] for r in rows})
+            result["account_keys"] = sorted({r["account_key"] for r in rows})
             latest = self.latest_requests.get(session.id)
             result["current_account"] = latest["account"] if latest else ""
             result["current_account_key"] = latest["account_key"] if latest else ""
@@ -1129,7 +1185,7 @@ class Monitor:
         # full_call re-reads the original indexed lines when the user expands it.
         return {**{key: value for key, value in entry.items() if key != 'text'}, 'lazy': True}
 
-    def rendered_units(self, session, limit=None, now=None, include_live=True, full=False, compact=False):
+    def rendered_units(self, session, limit=None, now=None, include_live=True, full=False, compact=False, raw_limit=None):
         """One public transcript model for both card and detail components."""
         if not session:
             return []
@@ -1137,6 +1193,8 @@ class Monitor:
         status = session.summary(now, self.lock_ids)["status"]
         running = status == "running"
         raw = list(session.timeline)  # Rollout sequence, including equal timestamp entries.
+        if raw_limit is not None:
+            raw = raw[-raw_limit:]
         outputs = {e["call_id"]: e for e in raw if e["kind"] == "tool_output" and e.get("call_id")}
         paired = {e.get("call_id") for e in raw if e["kind"] == "tool_call"}
         units, activity, previous_ts = [], [], None
@@ -1250,6 +1308,21 @@ class Monitor:
                 call["lazy"] = True
         return units
 
+    @staticmethod
+    def conversation_preview(session):
+        """A bounded plain conversation tail, independent of tools/full history."""
+        if not session:
+            return []
+        result = []
+        for entry in reversed(session.conversation_tail or session.timeline):
+            if entry['kind'] not in {'user', 'assistant'}:
+                continue
+            result.append({key: safe_text(entry[key], 640) if key == 'text' else entry[key]
+                           for key in ('kind', 'text', 'timestamp', 'sequence')})
+            if len(result) == 2:
+                break
+        return list(reversed(result))
+
     def wall(self, window, show_all=False, ids=None):
         return self.state(window, "", False, wall_view=True, show_all=show_all, ids=ids)
 
@@ -1313,11 +1386,13 @@ class Monitor:
             for thread, rows in groups.items():
                 if thread in known:
                     continue
-                items.append({"id": thread or "unknown", "title": "Không rõ phiên",
+                items.append({"id": thread or "unknown", "title": ('Log API · ' + thread[:8]) if thread else 'Log API không có mã hội thoại',
+                              "request_only": True,
                               "cwd": "", "project": "", "originator": "Cockpit", "model": rows[0]["model"],
                               "status": "unknown", "start": rows[-1]["timestamp"],
                               "last_activity": rows[0]["timestamp"], "last_assistant": "",
                               "accounts": sorted({r["account"] for r in rows}), "local": False,
+                              "account_keys": sorted({r["account_key"] for r in rows}),
                               "current_account": rows[0]["account"], "current_account_key": rows[0]["account_key"],
                               "pending_call": None, "pending_calls": [], "drafting_since": None,
                               **counters(rows)})
@@ -1370,10 +1445,15 @@ class Monitor:
                 item.pop("last_assistant", None)
                 count = 6 if wall_view or feeds_full and item["id"] in (feed_ids or set()) else 1
                 item["timeline"] = [] if feeds_none else self.feed(sessions.get(item["id"]), count, live=wall_view)
+                session = sessions.get(item['id'])
+                if not feeds_none:
+                    if session and session.preview_cache is None:
+                        session.preview_cache = self.conversation_preview(session)
+                    item['conversation_preview'] = session.preview_cache if session else []
                 item["feed_units"] = count
             return result
 
-    def detail(self, session_id, window, offset=0, limit=100, requests_only=False, full_call=None):
+    def detail(self, session_id, window, offset=0, limit=100, requests_only=False, full_call=None, recent=MAX_ENTRIES, entries_only=False):
         self.start()
         if full_call is not None:
             return self.full_call(session_id, full_call)
@@ -1389,17 +1469,24 @@ class Monitor:
         if requests_only:
             return page
         if session is None:
-            item = {"id": session_id, "title": "Không rõ phiên", "local": False,
+            item = {"id": session_id, "title": ('Log API · ' + session_id[:8]) if session_id != 'unknown' else 'Log API không có mã hội thoại', "local": False,
+                    "request_only": True,
                     "status": "unknown", "cwd": "", "project": "", "model": rows[0]["model"],
                     "start": rows[-1]["timestamp"], "last_activity": rows[0]["timestamp"],
                     "current_account": rows[0]["account"], "current_account_key": rows[0]["account_key"],
                     "current_speed_tps": self.speed_stats.get(rows[0]["account_key"], {}).get("speed_tps"),
                     "pending_call": None, "pending_calls": [], "drafting_since": None,
-                    "accounts": sorted({r["account"] for r in rows}), **counters(rows)}
+                    "accounts": sorted({r["account"] for r in rows}), "account_keys": sorted({r["account_key"] for r in rows}), **counters(rows)}
             return {"session": item, "timeline": [], "entries_seen": 0, "skipped_lines": 0, **page}
+        tail = list(session.timeline)[-max(1, min(MAX_ENTRIES, recent)):]
+        units = self.rendered_units(session, now=now, raw_limit=len(tail) or 1)
+        if entries_only:
+            # The client reconstructs groups from the exact raw tail already;
+            # sending both copies doubles text and every collapsed call record.
+            units = [unit for unit in units if unit['kind'] == 'live']
         return {"session": self.describe(session, rows, now),
-                "timeline": self.rendered_units(session, now=now), "raw_count": len(session.timeline),
-                "history_entries": [self.history_entry(e) for e in session.timeline], "history_before": session.entries_seen - len(session.timeline),
+                "timeline": units, "raw_count": len(tail),
+                "history_entries": [self.history_entry(e) for e in tail], "history_before": session.entries_seen - len(tail),
                 "history_version": session.history_version, "tool_count": session.tool_count,
                 "parsed_bytes": session.offset,
                 "entries_seen": session.entries_seen, "skipped_lines": session.skipped, **page}
@@ -1560,13 +1647,13 @@ def _resume_writer_state(path):
         return 'active' if getattr(failure, 'winerror', None) in {32, 33} else 'unknown'
 
 
-def _resume_rollout_metadata(thread_id):
+def _resume_rollout_metadata(thread_id, require_source=False):
     """Resolve only the selected ID, outside the moving two-day monitor cache."""
     with MONITOR.lock:
         session = next((s for s in MONITOR.files.values() if s.id == thread_id), None)
-        if session and session.originator:
+        if session and session.originator and not require_source:
             return session.summary(time.time(), set())
-        cached_path = session.path if session else None
+        cached_path = getattr(session, 'path', None) if session else None
     paths = [cached_path] if cached_path else []
     indexed = {}
     # The Codex thread table is indexed by ID. Read one row, never copy or scan
@@ -1603,8 +1690,8 @@ def _resume_rollout_metadata(thread_id):
                     or not any(path.resolve().is_relative_to(root) for root in allowed)):
                 continue
             with path.open('rb') as source:
-                line = source.readline(65537)
-            if len(line) > 65536:
+                line = source.readline(MAX_LINE + 1)
+            if len(line) > MAX_LINE:
                 continue
             header = json.loads(line)
             metadata = header.get('payload', {})
@@ -1621,14 +1708,18 @@ def _resume_rollout_metadata(thread_id):
     return None
 
 
-def control_resume_candidate(thread_id):
+def control_resume_candidate(thread_id, owned=False):
     if not isinstance(thread_id, str) or not ID_PATTERN.fullmatch(thread_id):
         return {'eligible': False, 'reason': 'Định danh phiên không hợp lệ.', 'code': 'invalid_id'}
-    item = _resume_rollout_metadata(thread_id)
+    if owned:
+        with CONTROL.lock:
+            if thread_id not in CONTROL.threads:
+                return {'eligible': False, 'code': 'not_owned', 'reason': 'Cockpit không sở hữu phiên này.'}
+    item = _resume_rollout_metadata(thread_id, require_source=owned)
     if not item:
         return {'eligible': False, 'code': 'missing_rollout',
                 'reason': 'Chưa tìm thấy hội thoại CLI trên máy này. Dòng thống kê API không đủ để tiếp tục phiên.'}
-    if item['desktop']:
+    if item['desktop'] and not owned:
         return {'eligible': False, 'code': 'desktop',
                 'reason': 'Phiên Desktop đang được ứng dụng Codex quản lý; chỉ xem'}
     writer = _resume_writer_state(LOCK_ROOT / (thread_id + '.lock'))
@@ -1642,6 +1733,7 @@ def control_resume_candidate(thread_id):
 
 
 CONTROL.resume_guard = control_resume_candidate
+CONTROL.idle_resume_guard = lambda thread_id: control_resume_candidate(thread_id, owned=True)
 EXTERNAL = ExternalControl(CONTROL_FOLDER / 'external-control', ROOT, CONTROL.command[0],
                            _resume_rollout_metadata, NOTIFIER)
 
@@ -2025,7 +2117,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             self.send_body(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
             return
-        if url.path in {'/control.js', '/control.css', '/chat-shell.js', '/chat-shell.css'}:
+        if url.path in {'/control.js', '/control.css', '/accounts.js', '/accounts.css', '/chat-filters.js', '/chat-filters.css', '/chat-shell.js', '/chat-shell.css'}:
             mime = 'application/javascript' if url.path.endswith('.js') else 'text/css'
             self.send_body(200, (ROOT / url.path[1:]).read_bytes(), mime + '; charset=utf-8')
             return
@@ -2085,7 +2177,9 @@ class Handler(BaseHTTPRequestHandler):
                     before = args.get("before", [None])[0]
                     value = MONITOR.history_page(session_id, None if before is None else max(0, int(before)))
                 else:
-                    value = MONITOR.detail(session_id, window, offset, limit, url.path == "/api/requests", full_call)
+                    recent = max(1, min(MAX_ENTRIES, int(args.get('recent', [str(MAX_ENTRIES)])[0])))
+                    value = MONITOR.detail(session_id, window, offset, limit, url.path == "/api/requests", full_call, recent,
+                                           entries_only=args.get('transcript', [''])[0] == 'entries')
                 if value is None:
                     self.json(404, {"error": "Không tìm thấy phiên trong khoảng đã chọn"})
                     return

@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import queue
+import re
 import secrets
 import shutil
 import subprocess
@@ -33,6 +34,29 @@ def text(value, maximum=32000):
     if not isinstance(value, str) or not value.strip() or len(value) > maximum or '\0' in value:
         raise ControlError("Nội dung trống hoặc quá dài")
     return value
+
+
+def runtime_notice(error, will_retry=False):
+    """Project the native error event; never invent retry counters or reasoning."""
+    if not isinstance(error, dict):
+        error = {'message': str(error)}
+    message = error.get('message')
+    notice = {'kind': 'retry' if will_retry else 'error',
+              'message': message[:8000] if isinstance(message, str) and message else 'Codex gặp lỗi'}
+    info = error.get('codexErrorInfo')
+    if isinstance(info, (str, dict)):
+        notice['codex_error_info'] = copy.deepcopy(info)
+    details = error.get('additionalDetails')
+    if isinstance(details, str) and details:
+        notice['details'] = details[:8000]
+    # 0.160 ErrorNotification has no attempt/max fields. The explicit native
+    # progress string is the only supported way to expose a counter here.
+    counter = re.search(r'\bReconnecting\s+(\d{1,4})/(\d{1,4})\b', notice['message'])
+    if counter:
+        attempt, maximum = map(int, counter.groups())
+        if 1 <= attempt <= maximum:
+            notice.update(attempt=attempt, max_attempts=maximum)
+    return notice
 
 
 def validate_form(schema, value, depth=0):
@@ -372,14 +396,19 @@ class Controller:
         installed = Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/OpenAI/Codex/bin/codex.exe'
         override = os.environ.get('CODEX_COCKPIT_CODEX', '').strip()
         binary = override or (str(installed) if installed.is_file() else shutil.which('codex.exe') or shutil.which('codex') or str(installed))
-        self.command = command or [binary, 'app-server', '--stdio']
+        # This dedicated runtime relinquishes idle writers after unsubscribe.
+        # Leave the user's Desktop/CLI configuration and active turns untouched.
+        self.command = command or [binary, '-c', 'thread_unload_delay_secs=0', 'app-server', '--stdio']
         self.notifier = notifier
         self.resume_guard = resume_guard
+        self.idle_resume_guard = None
         self.lock, self.actions = threading.RLock(), threading.Lock()
         self.connection = None
         self.threads, self.pending, self.operations = {}, {}, {}
         self.version, self.error = 0, ''
         self._deltas = {}
+        self._activity_revisions, self._released = {}, set()
+        self._closed = False
         try:
             saved = json.loads((self.folder / 'control-threads.json').read_text(encoding='utf-8'))
             for item in saved:
@@ -407,7 +436,7 @@ class Controller:
             self.connection.close()
         connection = AppServer(self.command, self._event, self.root)
         try:
-            connection.rpc('initialize', {'clientInfo': {'name': 'codex_pool_monitor', 'title': 'Codex Cockpit', 'version': '0.1.1'},
+            connection.rpc('initialize', {'clientInfo': {'name': 'codex_pool_monitor', 'title': 'Codex Cockpit', 'version': '0.1.4'},
                                           'capabilities': {'experimentalApi': True}})
             connection.send({'jsonrpc': '2.0', 'method': 'initialized', 'params': {}})
         except Exception:
@@ -439,7 +468,7 @@ class Controller:
 
     def _event(self, connection, event):
         method, params = event.get('method'), event.get('params') or {}
-        notify = None
+        notify = release = None
         with self.lock:
             # A late callback on an old transport cannot change a replacement's
             # requests, turn ownership, or cache revision.
@@ -459,6 +488,7 @@ class Controller:
                 self._flush_deltas()
                 for thread in self.threads.values():
                     thread['status'], thread['turn_id'] = 'disconnected', None
+                    thread.pop('runtime_notice', None)
                 for key in list(self.pending):
                     self._resolve(key)
                 self.error = 'Kết nối điều khiển đã đóng. Lịch sử Cockpit vẫn hoạt động.'
@@ -488,24 +518,40 @@ class Controller:
                         self._resolve(key)
             elif thread:
                 if method == 'turn/started':
+                    thread.pop('runtime_notice', None)
+                    self._activity_revisions[thread_id] = self._activity_revisions.get(thread_id, 0) + 1
+                    self._released.discard(thread_id)
                     thread['turn_id'], thread['status'] = params.get('turn', {}).get('id'), 'running'
                 elif method in {'turn/completed', 'thread/closed'}:
-                    self._flush_deltas(thread_id)
                     completed = params.get('turn', {}).get('id')
+                    if completed and thread['turn_id'] and completed != thread['turn_id']:
+                        return  # An old completion cannot retire a newer turn.
+                    self._flush_deltas(thread_id)
+                    thread.pop('runtime_notice', None)
                     thread['status'], thread['turn_id'] = 'idle', None
                     for key, request in list(self.pending.items()):
                         if request['thread_id'] == thread_id and (not completed or request['turn_id'] == completed):
                             self._resolve(key)
                     error = params.get('turn', {}).get('error')
                     if error:
-                        self._message(thread, 'error-' + str(time.time_ns()), 'error', str(error.get('message', error)))
+                        message = str(error.get('message', error)) if isinstance(error, dict) else str(error)
+                        if not any(item.get('role') == 'error' and item.get('text') == message for item in thread['messages'][-4:]):
+                            self._message(thread, 'error-' + str(time.time_ns()), 'error', message)
+                    if method == 'turn/completed':
+                        revision = self._activity_revisions.get(thread_id, 0) + 1
+                        self._activity_revisions[thread_id] = revision
+                        release = (connection, thread_id, revision)
+                    else:
+                        self._released.add(thread_id)
                 elif method == 'item/agentMessage/delta':
+                    thread.pop('runtime_notice', None)
                     key = (thread_id, params.get('itemId', ''))
                     chunks = self._deltas.setdefault(key, [])
                     chunks.append(params.get('delta', ''))
                     if len(chunks) >= 512:
                         self._flush_deltas(*key)
                 elif method in {'item/started', 'item/completed'}:
+                    thread.pop('runtime_notice', None)
                     item = params.get('item', {})
                     kind, key = item.get('type'), item.get('id', '')
                     if kind == 'agentMessage':
@@ -524,9 +570,48 @@ class Controller:
                         self._message(thread, key, 'tool', item.get('command') or item.get('tool') or 'Thay đổi tệp')
                         next(m for m in thread['messages'] if m['id'] == key)['item'] = copy.deepcopy(item)
                 elif method == 'error':
-                    self._message(thread, 'error-' + str(time.time_ns()), 'error', str(params.get('error', {}).get('message', 'Codex gặp lỗi')))
+                    if params.get('turnId') and thread['turn_id'] and params['turnId'] != thread['turn_id']:
+                        return  # A delayed failure must not replace a newer turn's progress.
+                    thread['runtime_notice'] = runtime_notice(params.get('error', {}), params.get('willRetry') is True)
+                    if params.get('willRetry') is not True:
+                        message = thread['runtime_notice']['message']
+                        if not any(item.get('role') == 'error' and item.get('text') == message for item in thread['messages'][-4:]):
+                            self._message(thread, 'error-' + str(time.time_ns()), 'error', message)
         if notify and self.notifier:
             self.notifier.show(*notify)
+        if release:
+            # RPCs must never block the transport reader that delivers replies.
+            threading.Thread(target=self._release_idle, args=release, daemon=True,
+                             name='cockpit-idle-release').start()
+
+    def _release_idle(self, connection, thread_id, revision):
+        with self.actions:
+            with self.lock:
+                thread = self.threads.get(thread_id)
+                if (self._closed or connection is not self.connection or not thread
+                        or thread['status'] != 'idle' or thread.get('turn_id')
+                        or self._activity_revisions.get(thread_id) != revision
+                        or any(r['thread_id'] == thread_id for r in self.pending.values())):
+                    return
+            try:
+                result = connection.rpc('thread/unsubscribe', {'threadId': thread_id})
+                if result.get('status') not in {'unsubscribed', 'notSubscribed', 'notLoaded'}:
+                    return
+                with self.lock:
+                    self._released.add(thread_id)
+                # Native unsubscribe acknowledges removal before asynchronous
+                # teardown. Serialize the short drain with sends so next resume
+                # does not race the server's closing state.
+                deadline = time.monotonic() + 2
+                while result.get('status') != 'notLoaded' and time.monotonic() < deadline:
+                    loaded = connection.rpc('thread/loaded/list', {})
+                    if thread_id not in loaded.get('data', []):
+                        break
+                    time.sleep(.02)
+            except (ControlError, OSError):
+                # Keep the visible history/status. Never claim a failed RPC
+                # released a writer, or interrupt another running conversation.
+                return
 
     def _resolve(self, key):
         request = self.pending.pop(key, None)
@@ -606,13 +691,23 @@ class Controller:
                 self.version += 1
             return {'thread_id': thread_id}
         if action == 'create':
-            cwd = Path(text(body.get('cwd'), 32000))
+            supplied_cwd = body.get('cwd')
+            if supplied_cwd is None or supplied_cwd == '':
+                cwd = self.folder / 'QuickChats'
+                cwd.mkdir(parents=True, exist_ok=True)
+            else:
+                cwd = Path(text(supplied_cwd, 32000))
             if not cwd.is_absolute():
                 raise ControlError('Cần đường dẫn thư mục đầy đủ')
             cwd = cwd.resolve()
             if not cwd.is_dir():
                 raise ControlError('Thư mục làm việc không tồn tại')
-            title = text(body.get('title', 'Chat mới'), 200)
+            supplied_title = body.get('title')
+            first_message = body.get('text')
+            if first_message is not None:
+                first_message = text(first_message)
+            title = (text(supplied_title, 200) if supplied_title not in (None, '') else
+                     first_message.strip().splitlines()[0][:80] if first_message else 'Chat mới')
             connection = self._connect()
             result = connection.rpc('thread/start', {'cwd': str(cwd), 'approvalPolicy': 'on-request', 'sandbox': 'workspace-write'})
             item = result['thread']
@@ -631,24 +726,34 @@ class Controller:
                 raise ControlError('Phiên này chỉ xem; Cockpit không sở hữu kết nối điều khiển', 409)
             disconnected = thread['status'] == 'disconnected'
         connection = self._connect()
-        if disconnected:
+        if disconnected or thread_id in self._released:
             # Resume only sessions created and saved by this controller.
+            guard = self.idle_resume_guard or self.resume_guard
+            if thread_id in self._released and guard:
+                candidate = guard(thread_id)
+                if not candidate.get('eligible'):
+                    raise ControlError(candidate.get('reason', 'Phiên không còn có thể tiếp tục'), 409)
             result = connection.rpc('thread/resume', {'threadId': thread_id, 'excludeTurns': False})
             if result.get('thread', {}).get('id') != thread_id:
                 raise ControlError('Codex trả về sai phiên', 409)
             with self.lock:
                 thread['status'] = 'idle'
+                self._released.discard(thread_id)
                 self._hydrate(thread, result.get('thread', {}))
                 self.version += 1
         if action == 'send':
             value = text(body.get('text'))
             with self.lock:
+                self._activity_revisions[thread_id] = self._activity_revisions.get(thread_id, 0) + 1
                 running, turn_id = thread['status'] == 'running', thread['turn_id']
                 if any(r['thread_id'] == thread_id for r in self.pending.values()):
                     raise ControlError('Hãy trả lời yêu cầu đang chờ trước khi gửi tin mới', 409)
                 if running and not turn_id:
                     raise ControlError('Chưa nhận được mã lượt đang chạy', 409)
                 thread['messages'].append({'id': body['operation_id'], 'role': 'user', 'text': value, 'provisional': True})
+                if thread['title'] == 'Chat mới' and not any(m['role'] == 'user' for m in thread['messages'][:-1]):
+                    thread['title'] = value.strip().splitlines()[0][:80]
+                    self._save()
                 self.version += 1
             payload = {'threadId': thread_id, 'input': [{'type': 'text', 'text': value}],
                        'clientUserMessageId': body['operation_id']}
@@ -755,5 +860,6 @@ class Controller:
             return {'submitted': True, 'request_key': request['key']}
 
     def close(self):
+        self._closed = True
         if self.connection:
             self.connection.close()

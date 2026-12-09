@@ -140,6 +140,35 @@ def desktop_request(route, body):
     return call(route, body, auth['csrf'])
 
 
+class NativeFolderPicker:
+    """One explicit native chooser; no paths or commands accepted from JS."""
+    def __init__(self):
+        self._window = None
+        self._picking = threading.Lock()
+
+    def pick_folder(self):
+        window = self._window
+        if window is None:
+            raise RuntimeError('Cửa sổ chưa sẵn sàng.')
+        current = urlsplit(window.get_current_url() or '')
+        expected = urlsplit(URL)
+        if (current.scheme, current.netloc, current.path) != (expected.scheme, expected.netloc, expected.path):
+            raise RuntimeError('Chỉ chọn thư mục từ ứng dụng trên máy tính.')
+        if not self._picking.acquire(blocking=False):
+            return None
+        try:
+            import webview
+            chosen = window.create_file_dialog(webview.FileDialog.FOLDER, allow_multiple=False)
+            if not chosen:
+                return None
+            folder = Path(chosen[0]).resolve(strict=True)
+            if not folder.is_dir():
+                raise RuntimeError('Thư mục không tồn tại.')
+            return {'cwd': str(folder)}
+        finally:
+            self._picking.release()
+
+
 def open_window():
     global DESKTOP_TRAY, EXIT_REQUESTED
     # Dependencies are local to this app; do not alter the user's Python environment.
@@ -190,12 +219,15 @@ def open_window():
     except Exception:
         logging.exception('Could not start system tray')
         tray_ready = False
+    folder_picker = NativeFolderPicker()
     window = webview.create_window(
         "Codex Cockpit", launch_url(), **options,
         # Native zoom avoids pywebview's blocking wheel/touch interception.
         background_color="#202020", text_select=True, zoomable=True,
         hidden='--background' in sys.argv[1:] and tray_ready,
+        js_api=folder_picker,
     )
+    folder_picker._window = window
     if WINDOW_GATE:
         WINDOW_GATE.window = window
 
@@ -214,7 +246,7 @@ def open_window():
     webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
     webview.start(
         gui="edgechromium", debug=False, private_mode=False,
-        user_agent="CodexCockpit/0.1.3 CodexCockpitDevice/" + base64.urlsafe_b64encode(platform.node().encode("utf-8")).decode("ascii").rstrip("="),
+        user_agent="CodexCockpit/0.1.4 CodexCockpitDevice/" + base64.urlsafe_b64encode(platform.node().encode("utf-8")).decode("ascii").rstrip("="),
         storage_path=str(APP_DATA / "WebView2"), icon=str(HERE / "monitor.ico"),
     )
 

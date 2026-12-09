@@ -141,7 +141,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         // Carry only a sanitized, user-visible device label to the pairing form.
         // The server parses this UA token; no JS/native bridge or device identifier is exposed.
-        settings.setUserAgentString(settings.getUserAgentString() + " CodexCockpitAndroid/0.1.3 CodexCockpitDevice/" + deviceNameToken());
+        settings.setUserAgentString(settings.getUserAgentString() + " CodexCockpitAndroid/0.1.4 CodexCockpitDevice/" + deviceNameToken());
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);

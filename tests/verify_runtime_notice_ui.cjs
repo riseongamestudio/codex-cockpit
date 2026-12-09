@@ -1,0 +1,14 @@
+const fs=require('fs'),path=require('path'),assert=require('assert/strict'),{JSDOM}=require('jsdom');
+const source=fs.readFileSync(path.join(__dirname,'../app/control.js'),'utf8'),tick=()=>new Promise(resolve=>setTimeout(resolve,25));
+(async()=>{
+ const tid='00000000-0000-0000-0000-000000000001',dom=new JSDOM('<body><div class="topbar"></div><div id="host"></div></body>',{url:'http://localhost/',runScripts:'outside-only',pretendToBeVisual:true}),w=dom.window;
+ let posts=0,state={version:1,threads:[{id:tid,title:'Retry fixture',status:'running',messages:[],runtime_notice:{kind:'retry',message:'Reconnecting 1/2\nSelected model is at capacity. Try a different model.',codex_error_info:'serverOverloaded',attempt:1,max_attempts:2,details:'<img src=x onerror=alert(1)>'}}],pending:[]};
+ w.matchMedia=()=>({matches:true});w.HTMLElement.prototype.scrollIntoView=()=>{};w.fetch=async(url,options={})=>{if(options.body)posts++;return {ok:true,json:async()=>url.endsWith('status')?{local:true,authenticated:true,csrf:'fixture'}:structuredClone(state)};};
+ try{w.eval(source);await tick();const host=w.document.getElementById('host');w.monitorControl.embed(host,tid);await tick();
+  const activity=host.querySelector('.control-activity'),details=activity.querySelector('details');assert.equal(activity.dataset.state,'retry');assert.equal(activity.querySelector('span').textContent,'Đang thử kết nối lại · 1/2');assert(details.textContent.includes('Selected model is at capacity'));assert.equal(details.open,false);details.open=true;
+  const observer=new w.MutationObserver(()=>{});observer.observe(activity,{subtree:true,childList:true,attributes:true,characterData:true});state.version++;w.document.dispatchEvent(new w.Event('visibilitychange'));await tick();assert.equal(observer.takeRecords().length,0);assert(details.open,'unchanged poll preserves expanded native error reason');assert.equal(w.document.querySelector('img'),null);assert.equal(posts,0,'retry state cannot auto-resend or change model');
+  state.threads[0].runtime_notice={kind:'retry',message:'Capacity unavailable'};state.version++;w.document.dispatchEvent(new w.Event('visibilitychange'));await tick();assert.equal(activity.querySelector('span').textContent,'Đang thử kết nối lại','no synthetic counter');
+  delete state.threads[0].runtime_notice;state.threads[0].messages=[{id:'answer',role:'assistant',text:'Recovered'}];state.version++;w.document.dispatchEvent(new w.Event('visibilitychange'));await tick();assert.equal(activity.dataset.state,'streaming');assert(details.hidden);
+  observer.disconnect();console.log('PASS: native retry counter/reason inline details, no synthetic attempts or writes, stable expansion, safe text and recovery');
+ }finally{w.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -35,6 +35,16 @@ Pet dùng cửa sổ Win32 riêng, không thêm WebView. Cache frame giới hạ
 
 Mục **Tất cả phiên** hiển thị lưới thẻ hội thoại; tải thêm thẻ sớm khi cuộn, cùng bộ lọc và chọn mật độ. Bấm một thẻ để mở hội thoại bình thường.
 
+## Hội thoại và tài khoản
+
+Ứng dụng mở ở **Tất cả phiên**. Thẻ giữ preview hai tin gần nhất; chat đã xem có cache, tải phần mới nhất trước và nạp lịch sử cũ khi cuộn. Agent con giữ đúng ID và tên, log không có hội thoại được tách riêng; phiên probe chỉ bị loại khỏi danh sách làm việc khi đã xác minh nguồn tạo.
+
+**Chat mới** mở ngay ô nhập. Tên lấy từ tin đầu tiên; thư mục là tùy chọn, có hộp chọn thư mục Windows. Enter gửi, Shift+Enter xuống dòng; bộ gõ đang ghép chữ không gửi nhầm. Trạng thái gửi, chờ phản hồi và thực hiện công cụ hiển thị ngay trong hội thoại.
+
+Tài khoản có Bảng, Danh sách, Thẻ, mật độ và sắp xếp riêng. Bộ lọc tài khoản/workspace/gói kết hợp được; trang tài khoản còn lọc đăng nhập và hạn mức. Bộ lọc hội thoại và tài khoản được lưu độc lập.
+
+Pet nghỉ nhẹ khi rảnh, phản ứng một lượt khi có sự kiện. Bong bóng thoại nằm trên đầu, có đuôi trỏ và đi theo pet khi kéo; thanh công cụ vẫn hiện độc lập phía dưới; tự đổi vị trí khi sát mép màn hình. Menu chỉ có Ẩn pet; chọn Hiện pet từ tray để mở lại.
+
 ## Cập nhật và phạm vi điều khiển
 
 Cài đặt có kiểm tra phiên bản GitHub, thông báo có bản mới và tải ZIP/APK đúng nền tảng. Cập nhật thủ công: thoát Cockpit rồi thay bộ Windows; Android cài APK mới bằng cùng khóa ký, giữ dữ liệu.

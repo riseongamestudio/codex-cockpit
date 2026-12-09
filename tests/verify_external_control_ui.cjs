@@ -39,7 +39,7 @@ async function fixture(route,configuration={}){
   assert.equal(posts.length,0,'Desktop Connect only reads capabilities, never starts a replacement chat');
   const form=host.querySelector('.control-composer'),input=form.querySelector('textarea');
   assert(!form.hidden&&!input.disabled);assert(input.placeholder.includes('Desktop'));
-  assert(host.textContent.includes('Desktop accepts text only'));
+  assert.equal((host.textContent.match(/Các yêu cầu chấp thuận cần xử lý trong ứng dụng gốc\./g)||[]).length,1,'one concise capability note, without duplicate transport internals');
   input.value='Đúng nội dung desktop <quoted>';form.dispatchEvent(new w.Event('submit',{cancelable:true,bubbles:true}));await tick();await tick();
   assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/control/external/action');
   assert.deepEqual({...posts[0].body,operation_id:'id'},{action:'send',thread_id:tid,text:'Đúng nội dung desktop <quoted>',transport:'desktop',operation_id:'id'});

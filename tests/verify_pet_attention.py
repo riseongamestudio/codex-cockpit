@@ -43,7 +43,8 @@ with tempfile.TemporaryDirectory() as temporary:
  assert commands[-1]=={'action':'open_thread','thread_id':'ready'},'background reorder cannot retarget a pressed row'
  pet._menu();assert pet.panel_mode=='menu'
  pet._menu_action(0);assert commands[-1]=={'action':'open_settings','section':'pet'}
- assert pet._panel_dimensions()==(240,216)
+ assert pet._panel_dimensions()==(240,182)
+ assert pet._panel_hit(30|(180<<16)) is None,'No redundant exit row below Hide pet'
  # Native command failure remains visible in the current tray, never clears a draft.
  pet.panel_mode='tray';pet.command_result=({'action':'open_thread'},{},'Fixture cannot open chat');pet.command_busy=True
  pet._window_proc(1,pet.COMMAND_READY,0,0);assert not pet.command_busy and pet.panel_status=='Fixture cannot open chat' and pet.panel_mode=='tray'
