@@ -54,6 +54,8 @@ def smoke_discovery(arguments):
 
 def smoke_gui(arguments):
     """Exercise frozen Pythonnet and WebView2 without live user data or backend."""
+    if getattr(sys, "frozen", False):
+        import desktop_launcher
     import argparse
     import time
     parser = argparse.ArgumentParser(description="Isolated native GUI smoke test")
@@ -174,6 +176,9 @@ def main():
             print(message, file=sys.stderr)
         return 1
     root = Path(__file__).resolve().parent
+    if getattr(sys, "frozen", False):
+        from desktop_launcher import main as launch_desktop
+        return launch_desktop()
     runpy.run_path(str(root / "launcher.pyw"), run_name="__main__")
     return 0
 

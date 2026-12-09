@@ -4,6 +4,10 @@ from PyInstaller.utils.hooks import collect_all
 
 root = Path(SPECPATH)
 app = root / "app"
+generated = root / "build" / "generated"
+generated.mkdir(parents=True, exist_ok=True)
+# runpy source is also compiled as a module so Analysis follows every launcher import.
+(generated / "desktop_launcher.py").write_bytes((app / "launcher.pyw").read_bytes())
 assets = ["launcher.pyw", "index.html", "control.js", "control.css", "chat-shell.js",
           "chat-shell.css", "monitor.svg", "monitor.ico", "monitor.png", "toast.ps1"]
 missing = [name for name in assets if not (app / name).is_file()]
@@ -21,7 +25,7 @@ for package in ("webview", "pythonnet", "clr_loader", "zeroconf", "ifaddr", "PIL
     binaries += package_binaries
     hiddenimports += package_hidden
 datas += [(str(root / "build" / "third-party"), "licenses")]
-a = Analysis([str(app / "main.py")], pathex=[str(app)], binaries=binaries,
+a = Analysis([str(app / "main.py")], pathex=[str(app), str(generated)], binaries=binaries,
              datas=datas, hiddenimports=hiddenimports,
              excludes=["tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "gi", "wx"],
              module_collection_mode={"zeroconf": "py", "ifaddr": "py"},
