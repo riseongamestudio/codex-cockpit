@@ -27,11 +27,13 @@ Backend mặc định nghe loopback và các interface mạng riêng, với xác
 
 Đóng cửa sổ sẽ ẩn xuống system tray, giữ tác vụ chạy. Menu tray có **Mở Codex Cockpit**, **Hiện pet**, **Thoát**. Bật **Khởi động cùng Windows** trong Cài đặt để khởi động dưới tray khi đăng nhập; mặc định tùy chọn này tắt.
 
-Pet nổi trên desktop: kéo để di chuyển, chọn nhân vật/kích thước, ẩn/hiện và giảm chuyển động. Thanh icon có chat nhanh và khay hoạt động; chọn một chat để mở đúng hội thoại. Trạng thái ưu tiên cần trả lời, lỗi, hoàn tất chưa đọc, đang chạy. Chat nhanh dùng một thư mục riêng ngoài dự án.
+Pet nổi trên desktop: kéo để di chuyển, chọn nhân vật/kích thước, ẩn/hiện và giảm chuyển động. Thanh icon có chat nhanh và khay hoạt động; chọn một chat để mở đúng hội thoại. Trạng thái ưu tiên cần trả lời, lỗi, hoàn tất chưa đọc, đang chạy. Chuông chỉ đếm thông báo chưa đọc; các phiên đang chạy vẫn nằm trong khay hoạt động. Bong bóng báo sự kiện mới có thể bấm để mở đúng phiên. Lựa chọn nhân vật dùng lưới ảnh; menu bấm phải dùng giao diện tối gọn. Chat nhanh dùng một thư mục riêng ngoài dự án.
 
-Bộ **Người Tuất Vươn Lên** gồm 36 sticker được cung cấp từ [ChoDiLen](https://t.me/addstickers/ChoDiLen). Ảnh gốc tĩnh được tạo chuyển động bằng vị trí, tỉ lệ và góc xoay, không đổi nhân vật theo từng trạng thái. Xem nguồn và hash trong `app/pets/ChoDiLen/`. Phần hình ảnh không thuộc giấy phép mã nguồn của ứng dụng.
+Bộ **Người Tuất Vươn Lên** gồm 36 sticker được cung cấp từ [ChoDiLen](https://t.me/addstickers/ChoDiLen). Ảnh gốc tĩnh được tạo chuyển động bằng vị trí, tỉ lệ và góc xoay, gồm lấy đà, nhảy, tiếp đất và xoay giả 3D với lật ảnh ở 75 độ, không đổi nhân vật theo từng trạng thái. Xem nguồn và hash trong `app/pets/ChoDiLen/`. Phần hình ảnh không thuộc giấy phép mã nguồn của ứng dụng.
 
 Pet dùng cửa sổ Win32 riêng, không thêm WebView. Cache frame giới hạn 8 MiB, tối đa 24 fps; ẩn thì ngừng timer. Ứng dụng hỗ trợ cả atlas pet Codex `pet.json`.
+
+Mục **Tất cả phiên** hiển thị lưới thẻ hội thoại; tải thêm thẻ sớm khi cuộn, cùng bộ lọc và chọn mật độ. Bấm một thẻ để mở hội thoại bình thường.
 
 ## Cập nhật và phạm vi điều khiển
 

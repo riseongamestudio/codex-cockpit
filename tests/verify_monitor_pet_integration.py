@@ -166,6 +166,14 @@ with tempfile.TemporaryDirectory() as temporary:
     assert call('/api/control/desktop/shutdown', {'force': True}, auth=True, csrf_value=csrf)[0] == 200
     with m.CONTROL.lock:
         m.CONTROL.threads.clear()
+    reads = []
+    m.pet_activity = lambda: {}
+    m.PET_NOTICES = SimpleNamespace(read=lambda thread_id, **kwargs: reads.append((thread_id, kwargs)) or True)
+    valid_id = '00000000-0000-0000-0000-000000000001'
+    assert call('/api/control/pet/read', {'thread_id': valid_id, 'revision': 'answer-one'}, auth=True)[0] == 401
+    assert call('/api/control/pet/read', {'thread_id': '../bad', 'revision': 'answer-one'}, auth=True, csrf_value=csrf)[0] == 400
+    assert call('/api/control/pet/read', {'thread_id': valid_id, 'revision': 'answer-one'}, auth=True, csrf_value=csrf)[1]['read']
+    assert reads == [(valid_id, {'revision': 'answer-one'})]
     assert call('/api/control/pet/runtime-stop', {}, auth=True, csrf_value=csrf, host='pet.test.ts.net:19997')[0] == 403
     assert call('/api/control/pet/runtime-stop', {}, auth=True, csrf_value=csrf)[0] == 200
     assert not manager.snapshot()['running'] and manager.snapshot()['enabled']

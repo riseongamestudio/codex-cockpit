@@ -58,12 +58,15 @@ def start_server():
         if healthy():
             return
         time.sleep(0.15)
-    raise RuntimeError("Monitor chưa khởi động được. Hãy mở lại ứng dụng.")
+    raise RuntimeError("Cockpit chưa khởi động được. Hãy mở lại ứng dụng.")
 
 
 def launch_url():
     if len(sys.argv) > 1:
         uri = urlsplit(sys.argv[1])
+        if uri.scheme == 'codexpoolmonitor' and uri.netloc == 'settings':
+            query = parse_qs(uri.query, max_num_fields=1)
+            return URL + '#settings=pet' if query.get('section') == ['pet'] else URL
         if uri.scheme == 'codexpoolmonitor' and uri.netloc == 'request':
             query = parse_qs(uri.query, max_num_fields=3)
             thread = query.get('thread', [''])[0]
@@ -211,7 +214,7 @@ def open_window():
     webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
     webview.start(
         gui="edgechromium", debug=False, private_mode=False,
-        user_agent="CodexCockpit/0.1.0 CodexCockpitDevice/" + base64.urlsafe_b64encode(platform.node().encode("utf-8")).decode("ascii").rstrip("="),
+        user_agent="CodexCockpit/0.1.1 CodexCockpitDevice/" + base64.urlsafe_b64encode(platform.node().encode("utf-8")).decode("ascii").rstrip("="),
         storage_path=str(APP_DATA / "WebView2"), icon=str(HERE / "monitor.ico"),
     )
 
@@ -230,7 +233,7 @@ class WindowGate:
         ctypes.set_last_error(0)
         self.handle = self.kernel.CreateMutexW(None, False, 'Local\\CodexPoolMonitor.NativeWindow')
         if not self.handle:
-            raise OSError('Không tạo được khoá cửa sổ Monitor')
+            raise OSError('Không tạo được khoá cửa sổ Cockpit')
         existed = ctypes.get_last_error() == 183
         key_file = APP_DATA / 'window-ipc.key'
         pipe = r'\\.\pipe\CodexPoolMonitor.NativeWindow'

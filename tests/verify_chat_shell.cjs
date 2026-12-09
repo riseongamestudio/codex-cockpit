@@ -109,6 +109,32 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   assert.equal(d.activeElement,draft);
  }finally{dom.window.close();}
 }
+{
+ const {dom,w,draft}=setup();
+ try{
+  const d=w.document;w.chatShell.update(structuredClone(base));
+  const filter=d.getElementById('shell-filter'),panel=d.getElementById('display-panel');
+  filter.click();assert.equal(panel.hidden,false,'the opening click must not immediately dismiss its own popover');
+  assert.equal(filter.getAttribute('aria-expanded'),'true');assert.equal(d.querySelector('.sidebar-filter').hidden,true,'filters do not force open a duplicate search field');
+  d.getElementById('sort').click();assert.equal(panel.hidden,false,'interacting inside popover leaves it open');
+  d.getElementById('sort').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  assert.equal(panel.hidden,true);assert.equal(d.activeElement,filter,'Escape returns to the visible trigger');
+  filter.click();d.getElementById('shell-chat-title').click();assert.equal(panel.hidden,true,'outside clicks dismiss filters');
+  d.getElementById('page-overview').click();
+  assert.equal(d.getElementById('overview-workspace').hidden,false);assert.equal(d.getElementById('workspace').hidden,true);
+  assert.equal(d.querySelectorAll('#overview-collection .card').length,2);assert.equal(d.getElementById('shell-chat-title').textContent,'Tất cả phiên');
+  const cards=[...d.querySelectorAll('#overview-collection .card')];w.chatShell.update(structuredClone(base));
+  assert.deepEqual([...d.querySelectorAll('#overview-collection .card')],cards,'unchanged background data preserves overview cards');
+  cards[0].click();assert.equal(d.getElementById('overview-workspace').hidden,true);assert.equal(w.T.settings.view,'split');
+  assert.equal(d.getElementById('overlay').hidden,true,'overview cards open the normal chat instead of a second overlay');
+  assert.equal(w.T.getSelected(),ids.a);
+  const many=structuredClone(base);many.sessions=Array.from({length:130},(_,n)=>({...base.sessions[0],id:'00000000-0000-0000-0001-'+String(n).padStart(12,'0'),title:'Fixture '+n}));
+  w.chatShell.update(many);d.getElementById('page-overview').click();
+  assert.equal(d.querySelectorAll('#overview-collection .card').length,60);
+  d.querySelector('.overview-more').click();assert.equal(d.querySelectorAll('#overview-collection .card').length,120);
+  d.querySelector('.overview-more').click();assert.equal(d.querySelectorAll('#overview-collection .card').length,130);assert(d.querySelector('.overview-more').hidden);
+ }finally{dom.window.close();}
+}
 assert(css.includes('@media(max-width:760px)')&&css.includes('.sidebar-open .app-sidebar'));
 assert(css.includes('.control-composer')&&css.includes('env(safe-area-inset-bottom)'));
 assert(css.includes('@media(prefers-reduced-motion:reduce)'));

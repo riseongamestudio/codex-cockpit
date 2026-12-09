@@ -6,16 +6,22 @@ from control import ControlError, identifier, text
 
 
 class PetActions:
-    def __init__(self, controller, folder, open_thread, known_thread):
+    def __init__(self, controller, folder, open_thread, known_thread, open_settings=None):
         self.controller = controller
         self.folder = Path(folder)
         self.open_thread = open_thread
         self.known_thread = known_thread
+        self.open_settings = open_settings
 
     def perform(self, body):
         if not isinstance(body, dict):
             raise ControlError('Yêu cầu không hợp lệ')
         action = body.get('action')
+        if action == 'open_settings':
+            if set(body) - {'action', 'section'} or body.get('section') != 'pet' or not self.open_settings:
+                raise ControlError('Thiết lập pet không hợp lệ')
+            self.open_settings()
+            return {'accepted': True, 'section': 'pet'}
         if action == 'open_thread':
             if set(body) - {'action', 'thread_id'}:
                 raise ControlError('Yêu cầu không hợp lệ')

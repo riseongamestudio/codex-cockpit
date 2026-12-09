@@ -131,7 +131,7 @@ class WindowsNotifier:
                                          '-File', str(self.root / 'toast.ps1'), '-Payload', encoded],
                                         capture_output=True, timeout=15, creationflags=0x08000000)
                 if result.returncode:
-                    self.error = 'Windows chưa cho phép thông báo của Monitor.'
+                    self.error = 'Windows chưa cho phép thông báo của Cockpit.'
                 else:
                     self.error = ''
             except (OSError, subprocess.TimeoutExpired):

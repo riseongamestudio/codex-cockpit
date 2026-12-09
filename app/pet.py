@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from functools import cached_property
 import hashlib
 import hmac
+import io
 import json
 import math
 import os
@@ -24,6 +25,7 @@ import tempfile
 import threading
 import time
 import uuid
+from urllib.parse import quote
 
 STATES = ('idle', 'running', 'thinking', 'needs_attention', 'done', 'failed',
           'running-right', 'running-left', 'waving', 'jumping', 'waiting', 'review')
@@ -450,6 +452,10 @@ class TRACKMOUSEEVENT(ctypes.Structure):
     _fields_ = [('size', wintypes.DWORD), ('flags', wintypes.DWORD), ('window', wintypes.HWND), ('hover', wintypes.DWORD)]
 
 
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [('size', wintypes.DWORD), ('monitor', wintypes.RECT), ('work', wintypes.RECT), ('flags', wintypes.DWORD)]
+
+
 class Win32:
     def __init__(self):
         if os.name != 'nt':
@@ -507,6 +513,8 @@ class Win32:
         bind(self.user, 'TrackMouseEvent', B, ctypes.POINTER(TRACKMOUSEEVENT))
         bind(self.user, 'SetCapture', H, H)
         bind(self.user, 'DrawTextW', I, H, wintypes.LPCWSTR, I, ctypes.POINTER(wintypes.RECT), U)
+        bind(self.user, 'MonitorFromWindow', H, H, wintypes.DWORD)
+        bind(self.user, 'GetMonitorInfoW', B, H, ctypes.POINTER(MONITORINFO))
         bind(self.gdi, 'CreateRoundRectRgn', H, I, I, I, I, I, I)
         bind(self.gdi, 'CreatePen', H, I, I, wintypes.DWORD)
         bind(self.gdi, 'RoundRect', B, H, I, I, I, I, I, I)
@@ -519,7 +527,7 @@ class Win32:
 
 
 class NativePet:
-    FRAME_TIMER, STATE_TIMER, ASSET_READY, COMMAND_READY = 1, 2, 0x8001, 0x8002
+    FRAME_TIMER, STATE_TIMER, BUBBLE_TIMER, ASSET_READY, COMMAND_READY = 1, 2, 3, 0x8001, 0x8002
 
     def __init__(self, pack, settings_folder, state_supplier=None):
         self.pack = pack if isinstance(pack, (AssetPack, PetLibrary)) else AssetPack(pack)
@@ -544,11 +552,16 @@ class NativePet:
         self.edit_composing = False
         self.panel_hover = None
         self.panel_pressed = None
+        self.pressed_thread_id = None
         self.panel_scale = 1.0
         self.panel_status = ''
         self.panel_font = None
         self.panel_small_font = None
         self.tray_scroll = 0
+        self.bubble = None
+        self.pending_bubble = None
+        self.bubble_seen = OrderedDict()
+        self.activity_started = False
         self.machine = PetStateMachine()
         self.state = 'idle'
         self.motion = None
@@ -557,6 +570,7 @@ class NativePet:
         self.reduced_motion_mode = self.preferences.data.get('reduced_motion', 'system')
         self.visible, self.closed = False, False
         self.external_stop = threading.Event()
+        self.mutex_name = 'Local\\CodexCockpit.Pet.v1'
         self.hwnd = self.screen_dc = self.memory_dc = self.bitmap = self.old_bitmap = None
         self.bits = ctypes.c_void_p()
         self.bitmap_size = None
@@ -695,7 +709,7 @@ class NativePet:
         self.panel_font = self.api.gdi.CreateFontW(-round(13 * scale), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, 'Segoe UI')
         self.panel_small_font = self.api.gdi.CreateFontW(-round(11 * scale), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, 'Segoe UI')
         self.controls['edit'] = user.CreateWindowExW(0, 'EDIT', '', 0x40000000 | 4 | 0x40 | 0x1000,
-                                                     round(16 * scale), round(52 * scale), round(272 * scale), round(66 * scale),
+                                                     round(16 * scale), round(74 * scale), round(272 * scale), round(60 * scale),
                                                      self.panel, 104, instance, None)
         user.SendMessageW(self.controls['edit'], 0x30, self.panel_font, 1)
         user.SendMessageW(self.controls['edit'], 0xC5, 32000, 0)
@@ -715,6 +729,11 @@ class NativePet:
         return self.api.user.CallWindowProcW(ctypes.c_void_p(self.edit_previous), hwnd, message, wparam, lparam)
 
     def _panel_layout(self, mode):
+        if mode != 'bubble' and self.hwnd and self.api:
+            self._timer(self.BUBBLE_TIMER)
+        if not mode and self.pending_bubble:
+            self.bubble, self.pending_bubble = self.pending_bubble, None
+            mode = 'bubble'
         self.panel_mode = mode
         if not self.panel:
             return
@@ -726,6 +745,8 @@ class NativePet:
         if mode == 'chat':
             user.SetForegroundWindow(self.panel)
             user.SetFocus(self.controls['edit'])
+        if mode == 'bubble':
+            self._timer(self.BUBBLE_TIMER, 6000)
         self._invalidate_panel()
 
     def _invalidate_panel(self):
@@ -736,8 +757,12 @@ class NativePet:
         if not self.panel_mode:
             return 132, 36
         if self.panel_mode == 'chat':
-            return 312, 166
-        return 312, max(112, 54 + min(4, len(self.tray_rows)) * 44 + (16 if len(self.tray_rows) > 4 else 0))
+            return 312, 190
+        if self.panel_mode == 'menu':
+            return 240, 216
+        if self.panel_mode == 'bubble':
+            return 312, 100 if self.panel_status else 82
+        return 312, max(112, 54 + min(4, len(self.tray_rows)) * 44 + (16 if len(self.tray_rows) > 4 else 0)) + (22 if self.panel_status else 0)
 
     def _position_panel(self):
         if not self.panel or not self.hwnd:
@@ -749,6 +774,12 @@ class NativePet:
         logical_width, logical_height = self._panel_dimensions()
         height, width = round(logical_height * scale), round(logical_width * scale)
         left, top, screen_width, screen_height = (user.GetSystemMetrics(metric) for metric in (76, 77, 78, 79))
+        monitor = user.MonitorFromWindow(self.hwnd, 2)
+        info = MONITORINFO()
+        info.size = ctypes.sizeof(MONITORINFO)
+        if monitor and user.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            left, top = info.work.left, info.work.top
+            screen_width, screen_height = info.work.right-left, info.work.bottom-top
         x = min(max(rect.left + (rect.right - rect.left - width) // 2, left), left + max(0, screen_width - width))
         y = rect.bottom + 2
         if y + height > top + screen_height:
@@ -767,10 +798,11 @@ class NativePet:
         rows = [row for row in rows if isinstance(row, dict) and isinstance(row.get('id'), str)
                 and row.get('status') in priority][:64]
         rows.sort(key=lambda row: priority[row['status']])
-        signature = tuple((row['id'], str(row.get('title', ''))[:120], row['status']) for row in rows)
+        signature = tuple((row['id'], str(row.get('title', ''))[:120], row['status'], row.get('unread') is True, str(row.get('marker', ''))) for row in rows)
         if signature == self.tray_signature:
             return
         self.tray_signature, self.tray_rows = signature, rows
+        self._observe_activity(rows)
         if not self.panel:
             return
         self.tray_scroll = min(self.tray_scroll, max(0, len(rows) - 4))
@@ -778,20 +810,53 @@ class NativePet:
             self._position_panel()
         self._invalidate_panel()
 
+    def _unread_count(self):
+        return sum(row.get('unread') is True and row.get('status') in {'needs_attention', 'blocked', 'ready'} for row in self.tray_rows)
+
+    def _observe_activity(self, rows):
+        fresh = []
+        for row in rows:
+            if row.get('unread') is not True or row.get('status') not in {'needs_attention', 'blocked', 'ready'}:
+                continue
+            key = (row['id'], row['status'], str(row.get('marker') or row.get('title', '')))
+            if key not in self.bubble_seen:
+                self.bubble_seen[key] = None
+                fresh.append(row)
+        while len(self.bubble_seen) > 256:
+            self.bubble_seen.popitem(last=False)
+        if not self.activity_started:
+            self.activity_started = True
+            if not fresh:
+                fresh = [row for row in rows if row.get('status') == 'running'][:1]
+        if self.pending_bubble and not any(row['id'] == self.pending_bubble['id'] and row.get('unread') is True for row in rows):
+            self.pending_bubble = None
+        if fresh:
+            if self.panel_mode in {'chat', 'tray', 'menu'} or not self.visible:
+                self.pending_bubble = dict(fresh[0])
+            else:
+                self.bubble = dict(fresh[0])
+                self.panel_status = ''
+                self._panel_layout('bubble')
+        elif self.panel_mode == 'bubble' and self.bubble and self.bubble.get('status') != 'running' and not any(row['id'] == self.bubble['id'] and row.get('unread') is True for row in rows):
+            self.bubble = None
+            self._panel_layout('')
+
     def _command(self, action):
         if self.command_busy or not self.command_supplier:
             return
         self.command_busy = True
         user = self.api.user
         if self.panel:
-            self.panel_status = 'Đang gửi…'
+            self.panel_status = 'Đang gửi…' if action.get('action') == 'quick_chat' else 'Đang mở…'
+            self._position_panel()
             self._invalidate_panel()
         if self.last_action != action or self.last_operation is None:
             self.last_action, self.last_operation = dict(action), str(uuid.uuid4())
         operation = self.last_operation
         def work():
             try:
-                result, error = self.command_supplier({**action, 'operation_id': operation}), ''
+                payload = {**action, 'operation_id': operation} if action.get('action') == 'quick_chat' else dict(action)
+                result, error = self.command_supplier(payload), ''
             except Exception as exc:
                 result, error = None, str(exc)[:160] or 'Chưa xác định kết quả. Kiểm tra hội thoại trước khi gửi lại.'
             self.command_result = (action, result, error)
@@ -824,16 +889,19 @@ class NativePet:
                 return 0
             if message == 0x201:
                 self.panel_pressed = self._panel_hit(lparam)
+                self.pressed_thread_id = (self.tray_rows[self.panel_pressed[1]]['id']
+                                          if isinstance(self.panel_pressed, tuple) and self.panel_pressed[0] == 'row' else None)
                 self.api.user.SetCapture(hwnd)
                 self._invalidate_panel()
                 return 0
             if message == 0x202:
                 hit = self._panel_hit(lparam)
                 pressed, self.panel_pressed = self.panel_pressed, None
+                thread_id, self.pressed_thread_id = self.pressed_thread_id, None
                 self.api.user.ReleaseCapture()
                 self._invalidate_panel()
                 if hit == pressed:
-                    self._activate_panel(hit)
+                    self._activate_panel(('thread', thread_id) if thread_id else hit)
                 return 0
             if message == 0x20A and self.panel_mode == 'tray':
                 delta = ctypes.c_short((wparam >> 16) & 0xFFFF).value
@@ -869,13 +937,21 @@ class NativePet:
     def _panel_hit(self, lparam):
         x = ctypes.c_short(lparam & 0xFFFF).value / self.panel_scale
         y = ctypes.c_short((lparam >> 16) & 0xFFFF).value / self.panel_scale
+        if self.panel_mode == 'menu':
+            if 212 <= x <= 236 and 4 <= y <= 30:
+                return 'dismiss'
+            if 8 <= x <= 232 and 34 <= y < 204:
+                return ('menu', int((y - 34) // 34))
+            return None
+        if self.panel_mode == 'bubble':
+            return 'dismiss' if x >= 280 and y <= 30 else 'bubble' if 0 <= x <= 312 and 0 <= y <= 100 else None
         width = 132 if not self.panel_mode else 312
         start = (width - 132) / 2
         if 3 <= y <= 33:
             for index, name in enumerate(('pencil', 'bell', 'collapse')):
                 if start + 6 + index * 42 <= x <= start + 42 + index * 42:
                     return name
-        if self.panel_mode == 'chat' and 266 <= x <= 298 and 120 <= y <= 152:
+        if self.panel_mode == 'chat' and 266 <= x <= 298 and 146 <= y <= 180:
             return 'send'
         if self.panel_mode == 'tray' and 8 <= x <= 304 and 44 <= y < 220:
             index = int((y - 44) // 44) + self.tray_scroll
@@ -884,7 +960,16 @@ class NativePet:
         return None
 
     def _activate_panel(self, hit):
-        if hit == 'pencil':
+        if hit == 'dismiss':
+            self.bubble = None
+            self._panel_layout('')
+        elif hit == 'bubble' and self.bubble and not self.command_busy:
+            self._command({'action': 'open_thread', 'thread_id': self.bubble['id']})
+        elif isinstance(hit, tuple) and hit[0] == 'menu':
+            self._menu_action(hit[1])
+        elif isinstance(hit, tuple) and hit[0] == 'thread' and not self.command_busy:
+            self._command({'action': 'open_thread', 'thread_id': hit[1]})
+        elif hit == 'pencil':
             self._panel_layout('' if self.panel_mode == 'chat' else 'chat')
         elif hit == 'bell':
             self._panel_layout('' if self.panel_mode == 'tray' else 'tray')
@@ -930,6 +1015,26 @@ class NativePet:
             gdi.SelectObject(dc, previous)
         try:
             rounded(0, 0, width, height, 0x202020, 18 if not self.panel_mode else 16, 0x383838)
+            if self.panel_mode in {'menu', 'bubble'}:
+                close_x = width - 18
+                lines([(close_x-3, 11), (close_x+3, 17)], 0x999999, 1)
+                lines([(close_x+3, 11), (close_x-3, 17)], 0x999999, 1)
+                if self.panel_mode == 'menu':
+                    text(self.panel_status or 'Tùy chọn pet', 14, 7, 190, 20, 0xA5A5A5, small=True)
+                    size = {128: 'Nhỏ', 160: 'Vừa', 192: 'Lớn'}.get(self.logical_size, str(self.logical_size))
+                    labels = ['Chọn nhân vật…', 'Kích thước: ' + size + '   ›', ('✓  ' if self.topmost else '') + 'Luôn ở trên', 'Ẩn pet', 'Thoát pet']
+                    for index, label in enumerate(labels):
+                        y = 34 + index * 34
+                        if self.panel_hover == ('menu', index) or self.panel_pressed == ('menu', index):
+                            rounded(7, y, 226, 32, 0x3A3A3A if self.panel_pressed else 0x303030, 8)
+                        text(label, 17, y+4, 210, 25)
+                elif self.bubble:
+                    labels = {'needs_attention': 'Cần bạn trả lời', 'blocked': 'Có lỗi cần kiểm tra', 'ready': 'Đã hoàn tất', 'running': 'Đang làm'}
+                    text(labels.get(self.bubble['status'], 'Hoạt động mới'), 15, 10, 260, 22, 0xB8DBC9, small=True)
+                    text(str(self.bubble.get('title') or 'Mở hội thoại để xem'), 15, 37, 282, 27)
+                    if self.panel_status:
+                        text(self.panel_status, 15, 73, 282, 17, 0xA5A5E2, small=True)
+                return
             start = (width - 132) / 2
             for index, name in enumerate(('pencil', 'bell', 'collapse')):
                 x = start + 6 + index * 42
@@ -942,17 +1047,19 @@ class NativePet:
                 elif name == 'bell':
                     lines([(cx-7, 22), (cx-5, 19), (cx-5, 15), (cx-3, 12), (cx, 11), (cx+3, 12), (cx+5, 15), (cx+5, 19), (cx+7, 22), (cx-7, 22)])
                     lines([(cx-2, 25), (cx+2, 25)])
-                    if self.tray_rows:
+                    unread = self._unread_count()
+                    if unread:
                         rounded(cx+3, 5, 13, 13, 0x9EDBC2, 7)
-                        text(str(min(9, len(self.tray_rows))), cx+3, 4, 13, 14, 0x17251F, small=True, center=True)
+                        text(str(min(9, unread)), cx+3, 4, 13, 14, 0x17251F, small=True, center=True)
                 else:
                     lines([(cx-5, 16 if not self.panel_mode else 21), (cx, 21 if not self.panel_mode else 16), (cx+5, 16 if not self.panel_mode else 21)])
             if self.panel_mode == 'chat':
-                rounded(8, 42, 296, 76, 0x282828, 11)
-                rounded(268, 122, 30, 30, 0xE8E8E8 if not self.command_busy else 0x676767, 15)
-                lines([(283, 144), (283, 130), (278, 135)], 0x202020, 1.6)
-                lines([(283, 130), (288, 135)], 0x202020, 1.6)
-                text(self.panel_status or 'Enter để gửi · Shift+Enter xuống dòng', 12, 126, 246, 23, 0x999999, small=True)
+                text('Chat mới · ngoài dự án', 14, 41, 282, 21, 0xBBBBBB, small=True)
+                rounded(8, 64, 296, 76, 0x282828, 11)
+                rounded(268, 146, 30, 30, 0xE8E8E8 if not self.command_busy else 0x676767, 15)
+                lines([(283, 168), (283, 154), (278, 159)], 0x202020, 1.6)
+                lines([(283, 154), (288, 159)], 0x202020, 1.6)
+                text(self.panel_status or 'Enter để gửi · Shift+Enter xuống dòng', 12, 150, 246, 23, 0x999999, small=True)
             elif self.panel_mode == 'tray':
                 labels = {'needs_attention': 'Cần trả lời', 'blocked': 'Bị chặn', 'ready': 'Hoàn tất', 'running': 'Đang chạy'}
                 colors = {'needs_attention': 0x9ECDEF, 'blocked': 0x9B9BE8, 'ready': 0x9EDBC2, 'running': 0xD2BBA5}
@@ -968,6 +1075,8 @@ class NativePet:
                     text(labels.get(status, status), 34, y+23, 256, 15, 0x999999, small=True)
                 if len(self.tray_rows) > 4:
                     text(str(self.tray_scroll+1) + '–' + str(min(len(self.tray_rows), self.tray_scroll+4)) + ' / ' + str(len(self.tray_rows)), 12, 221, 288, 13, 0x777777, small=True, center=True)
+                if self.panel_status:
+                    text(self.panel_status, 12, height-23, 288, 18, 0xA5A5E2, small=True)
         finally:
             user.EndPaint(self.panel, ctypes.byref(paint))
 
@@ -979,39 +1088,29 @@ class NativePet:
         self.bitmap = self.old_bitmap = self.bitmap_size = None
 
     def _menu(self):
-        user = self.api.user
-        menu = user.CreatePopupMenu()
-        try:
-            for index, character in enumerate(self.pack.characters):
-                user.AppendMenuW(menu, 8 if character.id == self.character.id else 0, 1000 + index, character.name)
-            user.AppendMenuW(menu, 0x800, 0, None)
-            for size in (128, 160, 192):
-                user.AppendMenuW(menu, 8 if self.logical_size == size else 0, 2000 + size, 'Kích thước ' + str(size))
-            user.AppendMenuW(menu, 8 if self.topmost else 0, 1, 'Luôn ở trên')
-            user.AppendMenuW(menu, 0, 2, 'Ẩn thú cưng')
-            user.AppendMenuW(menu, 0, 3, 'Thoát')
-            point = wintypes.POINT()
-            user.GetCursorPos(ctypes.byref(point))
-            user.SetForegroundWindow(self.hwnd)
-            command = user.TrackPopupMenu(menu, 0x100 | 2, point.x, point.y, 0, self.hwnd, None)
-            if 1000 <= command < 1000 + len(self.pack.characters):
-                self.character = self.pack.characters[command - 1000]
-                self.preferences.save(character=self.character.id)
-                self._load()
-            elif command == 1:
-                self.topmost = not self.topmost
-                user.SetWindowPos(self.hwnd, ctypes.c_void_p(-1 if self.topmost else -2), 0, 0, 0, 0, 1 | 2 | 0x10)
-                self.preferences.save(topmost=self.topmost)
-                self._position_panel()
-            elif command in {2128, 2160, 2192}:
-                self.preferences.save(logical_size=command - 2000)
-                self._resize(command - 2000)
-            elif command == 2:
-                user.ShowWindow(self.hwnd, 0)
-            elif command == 3:
-                user.DestroyWindow(self.hwnd)
-        finally:
-            user.DestroyMenu(menu)
+        self.panel_status = ''
+        self._panel_layout('' if self.panel_mode == 'menu' else 'menu')
+
+    def _menu_action(self, index):
+        if index == 0:
+            self._command({'action': 'open_settings', 'section': 'pet'})
+        elif index == 1:
+            sizes = (128, 160, 192)
+            size = sizes[(sizes.index(self.logical_size) + 1) % 3] if self.logical_size in sizes else 160
+            self.preferences.save(logical_size=size)
+            self._resize(size)
+            self._invalidate_panel()
+        elif index == 2:
+            self.topmost = not self.topmost
+            self.api.user.SetWindowPos(self.hwnd, ctypes.c_void_p(-1 if self.topmost else -2), 0, 0, 0, 0, 1 | 2 | 0x10)
+            self.preferences.save(topmost=self.topmost)
+            self._position_panel()
+            self._invalidate_panel()
+        elif index == 3:
+            self._panel_layout('')
+            self.api.user.ShowWindow(self.hwnd, 0)
+        elif index == 4:
+            self.api.user.DestroyWindow(self.hwnd)
 
     def _window_proc(self, hwnd, message, wparam, lparam):
         try:
@@ -1059,11 +1158,18 @@ class NativePet:
                         self.api.user.SetWindowTextW(self.controls['edit'], '')
                 if not error:
                     self.last_action, self.last_operation = None, None
+                    if action.get('action') in {'open_thread', 'open_settings'}:
+                        self.bubble = None
+                        self.panel_status = ''
+                        self._panel_layout('')
+                elif self.panel:
+                    self._position_panel()
                 self._poll_state()
                 return 0
             if message == 0x18:  # WM_SHOWWINDOW
                 self.visible = bool(wparam)
                 self._timer(self.FRAME_TIMER)
+                self._timer(self.BUBBLE_TIMER, 6000 if self.visible and self.panel_mode == 'bubble' else 0)
                 self._timer(self.STATE_TIMER, 1000 if self.state_supplier else 0)
                 if self.visible:
                     self.last_frame = -1
@@ -1080,6 +1186,11 @@ class NativePet:
                     return 0
                 if wparam == self.FRAME_TIMER:
                     self._draw()
+                elif wparam == self.BUBBLE_TIMER:
+                    self._timer(self.BUBBLE_TIMER)
+                    self.bubble = None
+                    self.panel_status = ''
+                    self._panel_layout('')
                 elif wparam == self.STATE_TIMER and self.state_supplier:
                     self._poll_state()
                 return 0
@@ -1127,6 +1238,7 @@ class NativePet:
                 self.visible, self.closed = False, True
                 self._timer(self.FRAME_TIMER)
                 self._timer(self.STATE_TIMER)
+                self._timer(self.BUBBLE_TIMER)
                 self.api.user.PostQuitMessage(0)
                 return 0
         except Exception as error:
@@ -1139,7 +1251,7 @@ class NativePet:
         """Only call from the dedicated pet process's main thread."""
         self.api = Win32()
         user, kernel = self.api.user, self.api.kernel
-        mutex = kernel.CreateMutexW(None, False, 'Local\\CodexCockpit.Pet.v1')
+        mutex = kernel.CreateMutexW(None, False, self.mutex_name)
         if not mutex:
             raise ctypes.WinError(ctypes.get_last_error())
         if ctypes.get_last_error() == 183:
@@ -1239,6 +1351,8 @@ class PetManager:
         self.port = None
         self.secret = None
         self.error = ''
+        self.preview_cache = OrderedDict()
+        self.preview_bytes = 0
 
     def config(self):
         preferences = PetPreferences(self.folder).data
@@ -1259,7 +1373,57 @@ class PetManager:
                 self.error = 'Cửa sổ thú cưng chưa khởi động được'
             return {**self.config(), 'running': self.process is not None and self.process.poll() is None,
                     'available': bool(self.library.characters), 'error': self.error,
-                    'characters': [{'id': item.id, 'name': item.name} for item in self.library.characters]}
+                    'characters': [{'id': item.id, 'name': item.name,
+                                    'thumbnail_url': '/api/control/pet/preview?id=' + quote(item.id, safe='')}
+                                   for item in self.library.characters]}
+
+    def preview(self, character_id):
+        """Serve a small first-frame image from an exact installed ID only."""
+        if not isinstance(character_id, str) or len(character_id) > 128:
+            raise KeyError('Unknown pet')
+        character = next((item for item in self.library.characters if item.id == character_id), None)
+        if character is None:
+            raise KeyError('Unknown pet')
+        asset = character.asset('idle')
+        source = asset.path if isinstance(asset, AtlasAsset) else Path(asset)
+        source = source.resolve()
+        if not source.is_relative_to((self.root / 'pets').resolve()) or not source.is_file():
+            raise KeyError('Unknown pet')
+        stat = source.stat()
+        if stat.st_size > MAX_INPUT_BYTES:
+            raise ValueError('Pet source is oversized')
+        row = asset.row if isinstance(asset, AtlasAsset) else None
+        key = (str(source), stat.st_size, stat.st_mtime_ns, row)
+        with self.lock:
+            cached = self.preview_cache.get(key)
+            if cached is not None:
+                self.preview_cache.move_to_end(key)
+                return cached
+        from PIL import Image, ImageOps
+        with Image.open(source) as image:
+            if image.format not in {'PNG', 'WEBP', 'GIF'} or image.width * image.height > MAX_SOURCE_PIXELS:
+                raise ValueError('Invalid pet preview')
+            image.seek(0)
+            image.load()
+            cell = image.crop((0, row * 208, 192, (row + 1) * 208)) if row is not None else image.copy()
+            rgba = cell.convert('RGBA')
+            fitted = ImageOps.contain(rgba, (160, 160), Image.Resampling.LANCZOS)
+            canvas = Image.new('RGBA', (160, 160))
+            canvas.alpha_composite(fitted, ((160 - fitted.width) // 2, (160 - fitted.height) // 2))
+            output = io.BytesIO()
+            canvas.save(output, format='PNG', optimize=False)
+            value = output.getvalue()
+            cell.close()
+            rgba.close()
+            fitted.close()
+            canvas.close()
+        with self.lock:
+            if key not in self.preview_cache:
+                while self.preview_cache and (len(self.preview_cache) >= 64 or self.preview_bytes + len(value) > 8 * 1024 * 1024):
+                    self.preview_bytes -= len(self.preview_cache.popitem(last=False)[1])
+                self.preview_cache[key] = value
+                self.preview_bytes += len(value)
+            return self.preview_cache[key]
 
     def attach(self, port):
         with self.lock:
@@ -1339,7 +1503,8 @@ class PetManager:
         source = self.activity_provider()
         state = activity_state(source)
         activity = source.get('activity', []) if isinstance(source, dict) else []
-        activity = [{'id': row['id'], 'title': str(row.get('title', ''))[:120], 'status': row['status']}
+        activity = [{'id': row['id'], 'title': str(row.get('title', ''))[:120], 'status': row['status'],
+                     'unread': row.get('unread') is True, 'marker': str(row.get('marker', ''))[:256]}
                     for row in activity[:64] if isinstance(row, dict) and isinstance(row.get('id'), str)
                     and row.get('status') in {'needs_attention', 'blocked', 'ready', 'running'}] if isinstance(activity, list) else []
         return {'pet_state': state, 'pet_config': config, 'activity': activity}
@@ -1364,6 +1529,7 @@ class PetManager:
 def child_main():
     """Dedicated child entry; does not import server, webview or a CLI agent."""
     from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Request
+    from urllib.error import HTTPError
     key = os.environ.pop('CODEX_COCKPIT_PET_KEY', '')
     port = int(os.environ.pop('CODEX_COCKPIT_PET_PORT', '0'))
     assets = os.environ.pop('CODEX_COCKPIT_PET_ASSETS', '')
@@ -1405,8 +1571,19 @@ def child_main():
                 if len(raw) > 8192:
                     raise ValueError('Oversized pet action response')
                 return json.loads(raw)
+        except HTTPError as error:
+            try:
+                value = json.loads(error.read(8192))
+                message = value.get('error') if isinstance(value, dict) else None
+                if isinstance(message, str) and error.code < 500:
+                    raise RuntimeError(message[:160]) from None
+            except (ValueError, UnicodeError):
+                pass
+            raise RuntimeError('Chưa thực hiện được. Hãy mở ứng dụng chính để kiểm tra.') from None
         except Exception:
-            raise RuntimeError('Chưa xác định kết quả. Mở hội thoại để kiểm tra trước khi gửi lại.') from None
+            message = ('Chưa xác định kết quả. Mở hội thoại để kiểm tra trước khi gửi lại.'
+                       if action.get('action') == 'quick_chat' else 'Chưa mở được hội thoại. Hãy thử lại từ ứng dụng chính.')
+            raise RuntimeError(message) from None
     pet.command_supplier = command
     # Wait on the owner process handle: no periodic orphan detector while hidden.
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)

@@ -14,6 +14,7 @@ from pet import PetLibrary
 with tempfile.TemporaryDirectory() as folder:
     instance = NativePet(PetLibrary(pack), folder)
     instance.hwnd, instance.panel = 1, 2
+    instance._position_panel = lambda: None
     instance.controls = {'pencil': 3, 'bell': 4, 'collapse': 5, 'edit': 6, 'send': 7, 'status': 8, 'tray': 9}
     calls, labels, posted = [], [], []
     def send(hwnd, message, wparam, lparam):
@@ -65,6 +66,8 @@ with tempfile.TemporaryDirectory() as folder:
     instance._edit_proc(6, 0x10E, 0, 0)
     # Off-thread commands coalesce duplicate clicks and keep an operation id on uncertain retry.
     instance._command = NativePet._command.__get__(instance)
+    # Panel geometry is covered separately; this fixture exercises worker submission.
+    instance._position_panel = lambda: None
     gate = threading.Event()
     actions = []
     def command(action):

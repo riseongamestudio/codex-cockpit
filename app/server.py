@@ -39,6 +39,7 @@ from notifications import WindowsNotifier
 from updates import UpdateChecker
 from pet import PetManager
 from pet_actions import PetActions
+from pet_notifications import ActivityLedger
 SESSION_ROOT = Path.home() / ".codex" / "sessions"
 LOCK_ROOT = Path.home() / ".codex" / "thread-writer-locks"
 LOG_DB = Path.home() / ".cockpit_tools" / "codex_local_access_logs.sqlite"
@@ -1411,16 +1412,15 @@ NOTIFIER = WindowsNotifier(ROOT)
 CONTROL = Controller(CONTROL_FOLDER, ROOT, notifier=NOTIFIER)
 
 
-_PET_ACTIVITY_LOCK = threading.Lock()
-_PET_LAST = {}
-_PET_READY = {}
+PET_NOTICES = ActivityLedger(CONTROL_FOLDER)
 
 
 def pet_activity():
     """Status projection only, independent of transcript/API serialization."""
     with CONTROL.lock:
-        pending_ids = {item['thread_id'] for item in CONTROL.pending.values() if item.get('state') == 'pending'}
-        threads = [{'id': item['id'], 'title': item.get('title', 'Chat'), 'status': item.get('status'), 'thinking': item.get('status') == 'running'}
+        pending_ids = {item['thread_id']: item.get('key') or str(item.get('created_at')) for item in CONTROL.pending.values() if item.get('state') == 'pending'}
+        threads = [{'id': item['id'], 'title': item.get('title', 'Chat'), 'status': item.get('status'),
+                    'revision': (item.get('messages') or [{}])[-1].get('id', ''), 'request_marker': pending_ids.get(item['id'])}
                    for item in CONTROL.threads.values()]
     now = time.time()
     with MONITOR.lock:
@@ -1431,28 +1431,10 @@ def pet_activity():
         summary = session.summary(now, locks)
         status = summary['status']
         if summary['id'] not in controlled_ids:
-            threads.append({'id': summary['id'], 'title': summary.get('title', 'Chat'), 'status': status,
-                            'thinking': status == 'running' and not session.live(status)['pending_call']})
-    activity = []
-    with _PET_ACTIVITY_LOCK:
-        for item in threads:
-            key, status = item['id'], item['status']
-            prior = _PET_LAST.get(key)
-            if status in {'idle', 'done'} and prior == 'running':
-                _PET_READY[key] = now
-            if status == 'running':
-                _PET_READY.pop(key, None)
-            _PET_LAST[key] = status
-            visible = ('needs_attention' if key in pending_ids else 'blocked' if status in {'failed', 'error', 'blocked'}
-                       else 'ready' if key in _PET_READY else 'running' if status == 'running' else None)
-            if visible:
-                activity.append({'id': key, 'title': safe_text(str(item['title']), 120), 'status': visible})
-        known = {item['id'] for item in threads}
-        for cache in (_PET_LAST, _PET_READY):
-            for key in set(cache) - known:
-                cache.pop(key, None)
-    rank = {'needs_attention': 0, 'blocked': 1, 'ready': 2, 'running': 3}
-    activity.sort(key=lambda item: (rank[item['status']], item['title'].casefold(), item['id']))
+            threads.append({'id': summary['id'], 'title': safe_text(str(summary.get('title', 'Chat')), 120),
+                            'status': status, 'last_activity': summary.get('last_activity', 0),
+                            'revision': str(summary.get('entries_seen', 0))})
+    activity = PET_NOTICES.observe(threads, now)
     top = activity[0]['status'] if activity else 'idle'
     state = {'needs_attention': 'needs_attention', 'blocked': 'failed', 'ready': 'done', 'running': 'running', 'idle': 'idle'}[top]
     return {'pet_state': state, 'pending': bool(pending_ids), 'threads': threads, 'activity': activity[:64]}
@@ -1483,11 +1465,21 @@ def open_pet_thread(thread_id):
     subprocess.Popen(command, cwd=str(ROOT), close_fds=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      creationflags=0x08000000 if os.name == 'nt' else 0)
-    with _PET_ACTIVITY_LOCK:
-        _PET_READY.pop(thread_id, None)
 
 
-PET_ACTIONS = PetActions(CONTROL, CONTROL_FOLDER, open_pet_thread, known_pet_thread)
+def open_pet_settings():
+    import subprocess
+    runner = Path(sys.executable)
+    if not getattr(sys, 'frozen', False) and runner.name.lower() == 'python.exe':
+        runner = runner.with_name('pythonw.exe')
+    uri = 'codexpoolmonitor://settings?section=pet'
+    command = [str(runner), uri] if getattr(sys, 'frozen', False) else [str(runner), str(ROOT / 'launcher.pyw'), uri]
+    subprocess.Popen(command, cwd=str(ROOT), close_fds=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=0x08000000 if os.name == 'nt' else 0)
+
+
+PET_ACTIONS = PetActions(CONTROL, CONTROL_FOLDER, open_pet_thread, known_pet_thread, open_pet_settings)
 
 _DESKTOP_PREF = None
 _DESKTOP_PREF_LOCK = threading.Lock()
@@ -1508,16 +1500,132 @@ def desktop_preferences():
         return _DESKTOP_PREF
 
 
-def control_resume_candidate(thread_id):
+def _resume_writer_state(path):
+    """Probe an existing writer lock without creating, writing or removing it.
+
+    Codex rollout/writer_lock.rs uses an exclusive OS lock; Drop can intentionally
+    leave an unlocked file behind. A short shared probe distinguishes that stale
+    file from a live writer. thread/resume still acquires Codex's exclusive lock,
+    so a writer appearing after this advisory probe cannot be attached twice.
+    """
+    try:
+        with path.open('rb') as stream:
+            if os.name == 'nt':
+                import ctypes
+                from ctypes import wintypes
+                import msvcrt
+
+                class Overlapped(ctypes.Structure):
+                    _fields_ = [('Internal', ctypes.c_size_t), ('InternalHigh', ctypes.c_size_t),
+                                ('Offset', wintypes.DWORD), ('OffsetHigh', wintypes.DWORD),
+                                ('hEvent', wintypes.HANDLE)]
+
+                kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+                lock = kernel.LockFileEx
+                lock.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                                 wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(Overlapped)]
+                lock.restype = wintypes.BOOL
+                unlock = kernel.UnlockFileEx
+                unlock.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                                   wintypes.DWORD, ctypes.POINTER(Overlapped)]
+                unlock.restype = wintypes.BOOL
+                handle, overlap = msvcrt.get_osfhandle(stream.fileno()), Overlapped()
+                if not lock(handle, 1, 0, 0xffffffff, 0xffffffff, ctypes.byref(overlap)):
+                    return 'active' if ctypes.get_last_error() in {32, 33} else 'unknown'
+                if not unlock(handle, 0, 0xffffffff, 0xffffffff, ctypes.byref(overlap)):
+                    return 'unknown'
+            else:
+                import fcntl
+                try:
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return 'active'
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+        return 'idle'
+    except FileNotFoundError:
+        return 'idle'
+    except OSError as failure:
+        return 'active' if getattr(failure, 'winerror', None) in {32, 33} else 'unknown'
+
+
+def _resume_rollout_metadata(thread_id):
+    """Resolve only the selected ID, outside the moving two-day monitor cache."""
     with MONITOR.lock:
         session = next((s for s in MONITOR.files.values() if s.id == thread_id), None)
-        if not session:
-            return {'eligible': False, 'reason': 'Chưa đọc được phiên trong monitor'}
-        item = session.summary(time.time(), MONITOR.lock_ids)
+        if session and session.originator:
+            return session.summary(time.time(), set())
+        cached_path = session.path if session else None
+    paths = [cached_path] if cached_path else []
+    indexed = {}
+    # The Codex thread table is indexed by ID. Read one row, never copy or scan
+    # the database, and never touch account/auth state.
+    for database in sorted(SESSION_ROOT.parent.glob('state_[0-9]*.sqlite'), reverse=True)[:3]:
+        connection = None
+        try:
+            connection = sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True, timeout=.1)
+            row = connection.execute('SELECT rollout_path, cwd, title FROM threads WHERE id=? LIMIT 1',
+                                     (thread_id,)).fetchone()
+            if row:
+                paths.append(Path(row[0]))
+                indexed = {'cwd': row[1] or '', 'title': row[2] or ''}
+                break
+        except (OSError, sqlite3.Error, TypeError, ValueError):
+            pass
+        finally:
+            if connection:
+                connection.close()
+    # UUIDv7 timestamps locate the creation day directly when the index is absent.
+    try:
+        identifier = uuid.UUID(thread_id)
+        if identifier.version == 7:
+            created = datetime.fromtimestamp((identifier.int >> 80) / 1000).date()
+            for delta in (-1, 0, 1):
+                folder = SESSION_ROOT / (created + timedelta(days=delta)).strftime('%Y/%m/%d')
+                paths.extend(folder.glob('rollout-*' + thread_id + '.jsonl'))
+    except (ValueError, OSError, OverflowError):
+        pass
+    allowed = [SESSION_ROOT.resolve(), (SESSION_ROOT.parent / 'archived_sessions').resolve()]
+    for path in paths[:12]:
+        try:
+            if (path.is_symlink() or path.suffix != '.jsonl' or path.stem[-36:] != thread_id
+                    or not any(path.resolve().is_relative_to(root) for root in allowed)):
+                continue
+            with path.open('rb') as source:
+                line = source.readline(65537)
+            if len(line) > 65536:
+                continue
+            header = json.loads(line)
+            metadata = header.get('payload', {})
+            if header.get('type') != 'session_meta' or metadata.get('id') != thread_id:
+                continue
+            originator = metadata.get('originator', '')
+            if not isinstance(originator, str) or not originator:
+                continue
+            return {'desktop': originator.casefold().startswith('codex desktop'),
+                    'cwd': safe_text(metadata.get('cwd') or indexed.get('cwd'), 32000),
+                    'title': safe_text(indexed.get('title') or 'Phiên CLI ' + thread_id[:8], 200)}
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    return None
+
+
+def control_resume_candidate(thread_id):
+    if not isinstance(thread_id, str) or not ID_PATTERN.fullmatch(thread_id):
+        return {'eligible': False, 'reason': 'Định danh phiên không hợp lệ.', 'code': 'invalid_id'}
+    item = _resume_rollout_metadata(thread_id)
+    if not item:
+        return {'eligible': False, 'code': 'missing_rollout',
+                'reason': 'Chưa tìm thấy hội thoại CLI trên máy này. Dòng thống kê API không đủ để tiếp tục phiên.'}
     if item['desktop']:
-        return {'eligible': False, 'reason': 'Phiên Desktop đang được ứng dụng Codex quản lý; chỉ xem'}
-    if item['status'] in {'running', 'loading', 'idle'} or (LOCK_ROOT / (thread_id + '.lock')).exists():
-        return {'eligible': False, 'reason': 'Phiên CLI còn mở hoặc đang chạy. Đóng phiên ở ứng dụng cũ trước khi tiếp tục tại Monitor.'}
+        return {'eligible': False, 'code': 'desktop',
+                'reason': 'Phiên Desktop đang được ứng dụng Codex quản lý; chỉ xem'}
+    writer = _resume_writer_state(LOCK_ROOT / (thread_id + '.lock'))
+    if writer == 'active':
+        return {'eligible': False, 'code': 'active_writer',
+                'reason': 'Phiên CLI còn mở hoặc đang chạy. Đóng phiên ở ứng dụng cũ trước khi tiếp tục tại Cockpit.'}
+    if writer != 'idle':
+        return {'eligible': False, 'code': 'writer_state_unknown',
+                'reason': 'Chưa xác minh được quyền ghi phiên CLI. Thử lại sau; phiên vẫn chỉ xem để tránh chạy đồng thời.'}
     return {'eligible': True, 'cwd': item['cwd'], 'title': item['title']}
 
 
@@ -1690,6 +1798,15 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     raise ControlError(str(exc), 400)
                 return
+            if route == '/api/control/pet/read':
+                if set(body) != {'thread_id', 'revision'} or not isinstance(body.get('revision'), str) or len(body['revision']) > 160:
+                    raise ControlError('Xác nhận đã đọc không hợp lệ')
+                thread_id = body.get('thread_id')
+                if not isinstance(thread_id, str) or not ID_PATTERN.fullmatch(thread_id):
+                    raise ControlError('Mã hội thoại không hợp lệ')
+                pet_activity()
+                self.json(200, {'read': PET_NOTICES.read(thread_id, revision=body['revision'])})
+                return
             if route == '/api/control/pet/runtime-stop':
                 if not local:
                     raise ControlError('Dừng cửa sổ thú cưng trên máy tính', 403)
@@ -1741,6 +1858,22 @@ class Handler(BaseHTTPRequestHandler):
             self.json(exc.status, {'error': str(exc)})
             return
         url = urlsplit(self.path)
+        if url.path == '/api/control/pet/preview':
+            try:
+                local, token = self.control_context(write=bool(self.headers.get('Origin')))
+                if not CONTROL_AUTH.check(token):
+                    raise ControlError('Cần ghép nối thiết bị để xem pet', 401)
+                query = parse_qs(url.query, max_num_fields=1, keep_blank_values=True)
+                if set(query) != {'id'} or len(query['id']) != 1:
+                    raise ValueError('Invalid pet preview query')
+                self.send_body(200, PET.preview(query['id'][0]), 'image/png')
+            except ControlError as exc:
+                self.json(exc.status, {'error': str(exc)})
+            except (KeyError, OSError):
+                self.json(404, {'error': 'Không tìm thấy pet'})
+            except ValueError:
+                self.json(400, {'error': 'Yêu cầu xem pet không hợp lệ'})
+            return
         if url.path == '/api/control/pet/activity':
             try:
                 local, token = self.control_context()

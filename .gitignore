@@ -20,6 +20,7 @@ control-operations.json
 control-threads.json
 desktop-settings.json
 pet-settings.json
+pet-notifications.json
 session-cache/
 QuickChats/
 .codex/
@@ -32,3 +33,4 @@ node_modules/
 *.keystore
 signing.properties
 local.properties
+work/

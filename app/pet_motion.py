@@ -1,4 +1,4 @@
-"""Small UI transforms for still stickers. Artwork is never regenerated.
+"""Expressive cached UI transforms for still stickers. Artwork is preserved.
 
 Build bounded premultiplied frames on the asset worker once per state/size.
 The window message loop only copies cached bytes; hidden/reduced-motion timers
@@ -7,9 +7,33 @@ remain controlled by NativePet. Original animated assets keep their animation.
 import math
 
 
-PERIOD_MS = {'idle': 2200, 'running': 840, 'thinking': 2400,
-             'needs_attention': 1800, 'done': 1200, 'failed': 2400,
-             'running-left': 840, 'running-right': 840}
+PERIOD_MS = {'idle': 1600, 'running': 920, 'thinking': 1900,
+             'needs_attention': 1500, 'done': 1650, 'failed': 1600,
+             'running-left': 920, 'running-right': 920}
+
+
+def _ease(value):
+    value = max(0, min(1, value))
+    return value * value * (3 - 2 * value)
+
+
+def turn_scale(degrees):
+    """Narrow toward the edge, flip at 75 degrees, then expand the reverse."""
+    angle = degrees % 360
+    facing = -1 if 75 <= angle <= 285 else 1
+    return facing * max(.16, abs(math.cos(math.radians(angle))))
+
+
+def _jump(phase):
+    """Anticipation, airborne arc, squash on landing, and spring recovery."""
+    if phase < .15:
+        squash = math.sin(math.pi * phase / .15)
+        return .045 * squash, 1 + .12 * squash, 1 - .13 * squash
+    if phase < .72:
+        flight = (phase - .15) / .57
+        return -.13 * math.sin(math.pi * flight), 1 - .055 * math.sin(math.pi * flight), 1 + .08 * math.sin(math.pi * flight)
+    landing = math.sin(math.pi * (phase - .72) / .28) * (1 - (phase - .72) / .28)
+    return .035 * landing, 1 + .12 * landing, 1 - .12 * landing
 
 
 def pose(state, phase):
@@ -17,20 +41,28 @@ def pose(state, phase):
     wave = math.sin(math.tau * phase)
     breath = (1 - math.cos(math.tau * phase)) / 2
     if state in {'running', 'running-left', 'running-right'}:
-        return .012 * wave, -.022 * breath, 1 + .015 * wave, 1 - .012 * wave, 2.6 * wave
+        stride = phase * 2 % 1
+        hop = math.sin(math.pi * stride)
+        facing = -1 if state == 'running-left' else 1
+        return .055 * wave, -.085 * hop, facing * (1 - .045 * hop), 1 + .065 * hop, 7 * wave
     if state == 'thinking':
-        return .004 * wave, -.006 * breath, 1 + .008 * breath, 1 - .004 * breath, 2.1 * wave
+        # Look over one shoulder, come back, then tilt the other way.
+        yaw = 160 * math.sin(math.pi * min(1, phase / .8)) ** 2 if phase < .8 else 0
+        return .018 * wave, -.018 * breath, turn_scale(yaw), 1 + .025 * breath, 7 * wave
     if state == 'needs_attention':
-        # A short double nudge followed by rest; less distracting than a loop
-        # that shakes constantly while a decision is waiting.
-        nudge = math.sin(math.tau * phase * 3) * math.sin(math.pi * min(1, phase / .45)) if phase < .45 else 0
-        return .014 * nudge, -.008 * abs(nudge), 1 + .012 * abs(nudge), 1 + .012 * abs(nudge), 3 * nudge
+        local = phase * 2 % 1
+        y, sx, sy = _jump(local)
+        envelope = math.sin(math.pi * phase)
+        return .028 * wave, .72 * y, sx, sy, 11 * wave * envelope
     if state == 'done':
-        jump = math.sin(math.pi * min(1, phase / .65)) if phase < .65 else 0
-        return 0, -.055 * jump, 1 - .012 * jump, 1 + .025 * jump, 2 * wave * jump
+        y, sx, sy = _jump(phase)
+        yaw = 360 * _ease((phase - .2) / .5)
+        return .025 * wave, y, sx * turn_scale(yaw), sy, 12 * wave * breath
     if state == 'failed':
-        return 0, .009 * breath, 1 + .008 * breath, 1 - .018 * breath, -1.5 * breath
-    return 0, -.005 * breath, 1 + .006 * breath, 1 + .012 * breath, .35 * wave
+        shake = math.sin(math.tau * phase * 3) * math.sin(math.pi * phase)
+        return .028 * shake, .025 * breath, 1 + .035 * breath, 1 - .08 * breath, -8 * breath + 4 * shake
+    yaw = 180 * math.sin(math.pi * phase) ** 2
+    return .018 * wave, -.025 * breath, turn_scale(yaw), 1 + .025 * breath, 4 * wave
 
 
 def animate_still(animation, state, byte_budget):
@@ -38,7 +70,7 @@ def animate_still(animation, state, byte_budget):
         return animation
     from PIL import Image
     width, height = animation.width, animation.height
-    count = min(24, byte_budget // (width * height * 4))
+    count = min(32, byte_budget // (width * height * 4))
     count = min(count, max(2, PERIOD_MS[state] // 42))
     if count < 2:
         return animation
@@ -48,21 +80,30 @@ def animate_still(animation, state, byte_budget):
     frames = []
     try:
         for index in range(count):
-            x, y, sx, sy, angle = pose(state, index / count)
+            # Endpoints are the neutral pose; reduced motion holds frame zero.
+            x, y, sx, sy, angle = pose(state, index / (count - 1))
             radians = math.radians(angle)
             cosine, sine = math.cos(radians), math.sin(radians)
             # Padding accommodates the motion without clipping the original.
-            sx, sy = .91 * sx, .91 * sy
+            sx, sy = .78 * sx, .78 * sy
+            extent_x = (abs(sx * cosine) + abs(sy * sine)) / 2
+            extent_y = (abs(sx * sine) + abs(sy * cosine)) / 2
+            fit = min(1, (.48 - abs(x)) / extent_x, (.48 - abs(.04 + y)) / extent_y)
+            sx, sy = sx * fit, sy * fit
             a, b = cosine / sx, sine / sx
             d, e = -sine / sy, cosine / sy
             cx, cy = width / 2, height / 2
-            tx, ty = cx + x * width, cy + y * height
+            tx, ty = cx + x * width, cy + (.04 + y) * height
             affine = (a, b, cx - a * tx - b * ty, d, e, cy - d * tx - e * ty)
             with source.transform((width, height), Image.Transform.AFFINE, affine,
                                   resample=Image.Resampling.BICUBIC, fillcolor=(0, 0, 0, 0)) as image:
                 with image.convert('RGBa') as premultiplied:
                     raw = premultiplied.tobytes('raw', 'BGRa')
-                frames.append(type(animation.frames[0])(raw, duration))
+                hold = duration
+                if index in {0, count - 1}:
+                    hold += {'idle': 2400, 'thinking': 1000, 'needs_attention': 1600,
+                             'done': 450, 'failed': 1300}.get(state, 0)
+                frames.append(type(animation.frames[0])(raw, hold))
         return type(animation)(width, height, tuple(frames))
     finally:
         source.close()

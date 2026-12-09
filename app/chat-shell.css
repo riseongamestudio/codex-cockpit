@@ -232,3 +232,45 @@ button:disabled{cursor:default}
 @media(prefers-reduced-motion:reduce){.app-sidebar,.chat-list-row,.detail-head{transition:none!important}.control-dialog,.control-request{animation:none!important}}
 @keyframes search-reveal{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){.sidebar-filter:not([hidden]){animation:none!important}}
+
+/* Pet image picker: scoped settings-only rules. */
+.settings-pet-choices>p{margin:17px 0 10px;color:#c8c8c8;font-size:12px}
+.settings-pet-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;max-height:320px;padding:3px;overflow:auto;scrollbar-width:thin;scrollbar-color:#494949 transparent}
+.settings-pet-card{position:relative;display:grid;place-items:center;min-width:0;aspect-ratio:1;padding:7px;border:1px solid #3b3b3b;border-radius:12px;background:#292929;cursor:pointer;transition:background .14s ease,border-color .14s ease,transform .14s ease}
+.settings-pet-card img{display:block;width:100%;height:100%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 2px 3px #0002)}
+.settings-pet-card:hover{background:#333;border-color:#555}.settings-pet-card:active{transform:scale(.96)}
+.settings-pet-card[aria-pressed=true]{border-color:#c4d9ce;background:#303934;box-shadow:inset 0 0 0 1px #c4d9ce}
+.settings-pet-card[aria-pressed=true]:after{content:'✓';position:absolute;right:5px;top:5px;display:grid;place-items:center;width:17px;height:17px;border-radius:50%;background:#c4d9ce;color:#1e2923;font-size:11px;font-weight:700}
+.settings-pet-card:focus-visible{outline:2px solid #eee;outline-offset:2px}.settings-pet-card:disabled{cursor:default}.settings-pet-card:disabled:not([aria-pressed=true]){opacity:.65}
+.settings-pet-card.is-pending:before{content:'';position:absolute;inset:calc(50% - 9px);border:2px solid #ffffff38;border-top-color:#eee;border-radius:50%;animation:pet-choice-spin .7s linear 3}
+.settings-pet-card.image-error:before{content:'Ảnh chưa tải';color:#888;font-size:10px;text-align:center}.settings-pet-card.image-error img{visibility:hidden}
+@keyframes pet-choice-spin{to{transform:rotate(360deg)}}
+@media(max-width:380px){.settings-pet-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.settings-pet-card{transition:none}.settings-pet-card.is-pending:before{animation:none}}
+/* End pet image picker. */
+/* Multi-chat overview and its anchored filter popover. */
+.sidebar-caption.display-control{position:relative;z-index:20}
+.sidebar-caption>.display-panel{left:0;right:0;top:calc(100% + 6px);width:auto;padding:16px;box-shadow:0 12px 32px #0008;transform-origin:top right}
+.sidebar-caption .display-panel label{display:grid;grid-template-columns:65px minmax(0,1fr);font-size:11px}
+.sidebar-caption .display-panel label:has(#view){display:none}
+.sidebar-caption .display-panel label:has(#density){display:none}
+.overview-page .sidebar-caption .display-panel label:has(#density){display:grid}
+.overview-workspace{flex:1;min-width:0;min-height:0;overflow:auto;padding:22px 24px 28px;scrollbar-gutter:stable;overscroll-behavior:contain;overflow-anchor:none}
+.overview-heading{display:flex;align-items:center;gap:12px;margin-bottom:20px}
+.overview-heading h2{font-size:20px;font-weight:550;margin:0;letter-spacing:-.4px}
+.overview-count{font-size:11px;color:#888}
+.overview-collection .group-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px}
+.overview-collection .card{background:#252525;border:1px solid #383838;border-radius:12px;overflow:hidden;box-shadow:none}
+.overview-collection .card:hover{border-color:#525252}
+.overview-collection .card-head{padding:15px 16px 10px}
+.overview-collection .card-title{font-size:13px}
+.overview-collection .card-project,.overview-collection .card-meta{font-size:10px;color:#999}
+.overview-collection .card .chat-feed{gap:14px;padding:12px 16px;max-height:300px;min-height:70px;scrollbar-width:thin;scrollbar-color:#444 transparent}
+.overview-collection .card .chat-message{font-size:12px;line-height:1.65}
+.overview-collection .card .chat-message.user{border-radius:12px;padding:7px 10px}
+.overview-collection .card .card-footer{padding:10px 16px;border-color:#373737;font-size:10px}
+.overview-collection .card.compact{padding:14px 16px}
+.overview-collection .group-heading{font-size:13px;margin-top:15px}
+.overview-more{display:block;margin:24px auto 0;padding:10px 18px;border:1px solid #444;border-radius:9px;font-size:12px;color:#ccc}
+.overview-more[hidden],.overview-workspace[hidden]{display:none!important}
+@media(max-width:760px){.overview-workspace{padding:18px 14px 24px}.overview-heading h2{font-size:18px}.overview-collection .group-items{grid-template-columns:minmax(0,1fr);gap:14px}.overview-collection .card .chat-feed{max-height:260px}}

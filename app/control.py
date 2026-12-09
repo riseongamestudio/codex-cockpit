@@ -407,7 +407,7 @@ class Controller:
             self.connection.close()
         connection = AppServer(self.command, self._event, self.root)
         try:
-            connection.rpc('initialize', {'clientInfo': {'name': 'codex_pool_monitor', 'title': 'Codex Pool Monitor', 'version': '2.0.0'},
+            connection.rpc('initialize', {'clientInfo': {'name': 'codex_pool_monitor', 'title': 'Codex Cockpit', 'version': '0.1.1'},
                                           'capabilities': {'experimentalApi': True}})
             connection.send({'jsonrpc': '2.0', 'method': 'initialized', 'params': {}})
         except Exception:
@@ -461,7 +461,7 @@ class Controller:
                     thread['status'], thread['turn_id'] = 'disconnected', None
                 for key in list(self.pending):
                     self._resolve(key)
-                self.error = 'Kết nối điều khiển đã đóng. Lịch sử monitor vẫn hoạt động.'
+                self.error = 'Kết nối điều khiển đã đóng. Lịch sử Cockpit vẫn hoạt động.'
                 return
             thread_id = params.get('threadId')
             thread = self.threads.get(thread_id)
@@ -628,7 +628,7 @@ class Controller:
         with self.lock:
             thread = self.threads.get(thread_id)
             if not thread:
-                raise ControlError('Phiên này chỉ xem; monitor không sở hữu kết nối điều khiển', 409)
+                raise ControlError('Phiên này chỉ xem; Cockpit không sở hữu kết nối điều khiển', 409)
             disconnected = thread['status'] == 'disconnected'
         connection = self._connect()
         if disconnected:
