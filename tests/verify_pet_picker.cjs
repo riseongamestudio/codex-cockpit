@@ -11,6 +11,7 @@ w.monitorControl={owns:()=>false,getState:()=>({threads:[],pending:[]}),
  petSettings:async patch=>{calls.push(patch);if(patch){if(release)await new Promise(resolve=>release.resolve=resolve);if(fail)throw new Error('Fixture selection failed');state={...state,...patch};}return structuredClone(state);},
  desktopSettings:async()=>({supported:false}),updates:async()=>({current:'0.1.0',checking:false})};
 w.eval('startMonitor=function(){applyView();readHash();};refresh=async()=>{};');
+w.eval(fs.readFileSync(path.join(app,'view-options.js'),'utf8'));
 w.eval(fs.readFileSync(path.join(app,'chat-shell.js'),'utf8'));
 const tick=()=>new Promise(resolve=>setTimeout(resolve,15));
 (async()=>{

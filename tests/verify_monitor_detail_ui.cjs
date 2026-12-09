@@ -14,7 +14,7 @@ async function run(){
   const calls=[],pending=[];
   w.fetch=(url,options={})=>{const query=new URL(url,w.location.href);calls.push({url:query,signal:options.signal});return new Promise(resolve=>pending.push({url:query,signal:options.signal,resolve:value=>resolve({ok:true,json:async()=>value})}));};
   w.eval('startMonitor=function(){applyView();readHash();};window.DetailTest={views,settings,getBusy:()=>busy};');
-  w.eval(shell);await tick();
+  w.eval(fs.readFileSync(root+'view-options.js','utf8'));w.eval(shell);await tick();
   assert(pending.some(p=>p.url.pathname==='/api/state'),'overview refresh has started');
   assert(w.DetailTest.getBusy(),'old state refresh remains pending');
   w.chatShell.choose(ids[0]);

@@ -15,7 +15,7 @@ function setup(storage={}){
  const style=d.createElement('style');style.textContent=css;d.head.append(style);
  w.monitorControl={owns:()=>false,getState:()=>({threads:[],pending:[]}),embed(){},newChat(){},pairPhone(){}};
  w.eval(`startMonitor=function(){applyView();readHash();};refresh=async()=>{};window.T={settings,setPage,getSelected:()=>selected,getPage:()=>activePage,setData(next){lastData=next;window.chatShell.update(next);}};`);
- w.eval(fs.readFileSync(path.join(root,'chat-filters.js'),'utf8'));w.eval(shell);w.T.setData(structuredClone(base));
+ w.eval(fs.readFileSync(path.join(root,'view-options.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'chat-filters.js'),'utf8'));w.eval(shell);w.T.setData(structuredClone(base));
  const change=(id,value)=>{d.getElementById(id).value=value;d.getElementById(id).dispatchEvent(new w.Event('change',{bubbles:true}));};
  return {dom,w,d,change};
 }
@@ -23,7 +23,7 @@ function setup(storage={}){
  const {dom,w,d,change}=setup();
  try{
   for(const id of ['sort','view','density','group','status','window','source']){
-   const label=d.getElementById(id).closest('label');assert(label.closest('.overview-toolbar'),id+' is reachable on overview');
+   const label=d.getElementById(id).closest('label');assert(label.closest(['sort','view','density'].includes(id)?'.overview-toolbar':'.view-options-panel'),id+' is reachable in the shared overview toolbar or its options');
    assert.equal(label.hidden,false);assert.notEqual(w.getComputedStyle(label).display,'none');
   }
   const cards=()=>[...d.querySelectorAll('#overview-collection .card')];

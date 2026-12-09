@@ -2117,7 +2117,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             self.send_body(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
             return
-        if url.path in {'/control.js', '/control.css', '/accounts.js', '/accounts.css', '/chat-filters.js', '/chat-filters.css', '/chat-shell.js', '/chat-shell.css'}:
+        if url.path in {'/control.js', '/control.css', '/view-options.js', '/view-options.css', '/accounts.js', '/accounts.css', '/chat-filters.js', '/chat-filters.css', '/chat-shell.js', '/chat-shell.css'}:
             mime = 'application/javascript' if url.path.endswith('.js') else 'text/css'
             self.send_body(200, (ROOT / url.path[1:]).read_bytes(), mime + '; charset=utf-8')
             return

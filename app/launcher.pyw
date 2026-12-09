@@ -246,7 +246,7 @@ def open_window():
     webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
     webview.start(
         gui="edgechromium", debug=False, private_mode=False,
-        user_agent="CodexCockpit/0.1.4 CodexCockpitDevice/" + base64.urlsafe_b64encode(platform.node().encode("utf-8")).decode("ascii").rstrip("="),
+        user_agent="CodexCockpit/0.1.5 CodexCockpitDevice/" + base64.urlsafe_b64encode(platform.node().encode("utf-8")).decode("ascii").rstrip("="),
         storage_path=str(APP_DATA / "WebView2"), icon=str(HERE / "monitor.ico"),
     )
 

@@ -28,6 +28,8 @@
  const filterDefinitions={account:['Tài khoản','Tất cả tài khoản'],workspace:['Workspace','Tất cả workspace'],plan:['Gói','Tất cả gói'],auth:['Đăng nhập','Mọi trạng thái'],quota:['Hạn mức','Mọi hạn mức']};
  for(const[key,[label]]of Object.entries(filterDefinitions)){const wrapper=make('label'),caption=make('span',label),select=make('select');select.id='accounts-filter-'+key;select.setAttribute('aria-label',label+' · lọc tài khoản');select.onchange=()=>{preferences.filters[key]=select.value;save();if(lastData)render(lastData,lastQuery);};wrapper.append(caption,select);filterFields.append(wrapper);filterSelects.set(key,select);}
  const clearFilters=make('button','Xóa bộ lọc','accounts-clear-filters');clearFilters.type='button';clearFilters.onclick=()=>{preferences.filters={...emptyFilters};save();if(lastData)render(lastData,lastQuery);};filterFields.append(clearFilters);
+ let sharedOptions=null;
+ if(window.createViewOptions){const accountView=selectControl('Hiển thị',[['table','Bảng'],['list','Danh sách'],['cards','Thẻ']],'view');sharedOptions=window.createViewOptions({host:toolbar,title:'Hiển thị và bộ lọc tài khoản',view:accountView.wrapper,sort:sort.wrapper,direction,density:density.wrapper,filters:[filterFields],count:resultCount});toolbar.className='accounts-options-host';viewGroup.remove();filters.remove();}
  const table=make('table'),head=make('thead'),headRow=make('tr'),body=make('tbody'),items=make('div',undefined,'accounts-items'),empty=make('div','Không có tài khoản khớp tìm kiếm.','empty');
  for(const label of ['TÀI KHOẢN','TUẦN CÒN','5H CÒN','TỐC ĐỘ','ĐĂNG NHẬP']){const cell=make('th',label);cell.scope='col';headRow.append(cell);}head.append(headRow);table.append(head,body);host.replaceChildren(table,items,empty);
  function save(){try{localStorage.setItem(storageKey,JSON.stringify(preferences));}catch{}}
@@ -43,10 +45,11 @@
   for(const key of ['workspace','plan']){const values=[...new Set(accounts.map(value=>value[key]))];options(key,values.sort(collator.compare).map(value=>[value?'value:'+value:'missing',value||(key==='workspace'?'Không rõ workspace':'Không rõ gói')]));}
   options('auth',[['ok','Đã đăng nhập'],['error','Cần đăng nhập'],['unknown','Chưa rõ']]);
   options('quota',[['available','Còn cả 5h và tuần'],['hourly-empty','Hết 5h'],['weekly-empty','Hết tuần'],['unknown','Chưa rõ hạn mức'],['stale','Dữ liệu hạn mức cũ']]);
-  const count=Object.values(preferences.filters).filter(Boolean).length;text(filterCount,count?String(count):'');hidden(filterCount,!count);if(clearFilters.disabled!==!count)clearFilters.disabled=!count;
+  const count=Object.values(preferences.filters).filter(Boolean).length;text(filterCount,count?String(count):'');hidden(filterCount,!count);sharedOptions?.setFilterCount(count);if(clearFilters.disabled!==!count)clearFilters.disabled=!count;
  }
  function updateControls(){
   attr(host,'data-account-view',preferences.view);attr(host,'data-account-density',preferences.density);
+  const accountView=document.getElementById('accounts-view');if(accountView&&accountView.value!==preferences.view)accountView.value=preferences.view;
   for(const [value,button]of viewButtons)attr(button,'aria-pressed',String(value===preferences.view));
   if(sort.select.value!==preferences.sort)sort.select.value=preferences.sort;if(density.select.value!==preferences.density)density.select.value=preferences.density;
   text(direction,preferences.direction==='asc'?'↑':'↓');attr(direction,'aria-label',preferences.direction==='asc'?'Tăng dần':'Giảm dần');attr(direction,'title',preferences.direction==='asc'?'Tăng dần':'Giảm dần');

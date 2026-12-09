@@ -55,7 +55,7 @@ button:active:not(:disabled){transform:translateY(1px)}
 @media(max-width:800px){.metrics{gap:8px 18px}.metric.usage{margin-left:0}.stats-workspace{padding:20px}.chart-summary{gap:20px}.chart-summary .chart-coverage{display:none}.chart-summary b{font-size:21px}.minimal-brand{margin-right:8px}.connection{font-size:9px}.top-tabs{gap:14px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after,::view-transition-old(content),::view-transition-new(content){animation:none!important;transition:none!important}}
 
-</style><link rel="stylesheet" href="/chat-filters.css"><link rel="stylesheet" href="/control.css"><link rel="stylesheet" href="/accounts.css"><link rel="stylesheet" href="/chat-shell.css"></head><body>
+</style><link rel="stylesheet" href="/chat-filters.css"><link rel="stylesheet" href="/control.css"><link rel="stylesheet" href="/accounts.css"><link rel="stylesheet" href="/chat-shell.css"><link rel="stylesheet" href="/view-options.css"></head><body>
 
 
 
@@ -707,6 +707,7 @@ setInterval(()=>{if(document.hidden)return;for(const el of document.querySelecto
 function startMonitor(){applyView();readHash();refresh();}
 </script>
 <script src="/control.js"></script>
+<script src="/view-options.js"></script>
 <script src="/accounts.js"></script>
 <script src="/chat-filters.js"></script>
 

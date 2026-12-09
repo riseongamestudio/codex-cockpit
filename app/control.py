@@ -436,7 +436,7 @@ class Controller:
             self.connection.close()
         connection = AppServer(self.command, self._event, self.root)
         try:
-            connection.rpc('initialize', {'clientInfo': {'name': 'codex_pool_monitor', 'title': 'Codex Cockpit', 'version': '0.1.4'},
+            connection.rpc('initialize', {'clientInfo': {'name': 'codex_pool_monitor', 'title': 'Codex Cockpit', 'version': '0.1.5'},
                                           'capabilities': {'experimentalApi': True}})
             connection.send({'jsonrpc': '2.0', 'method': 'initialized', 'params': {}})
         except Exception:

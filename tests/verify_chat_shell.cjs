@@ -8,9 +8,9 @@ const css=fs.readFileSync(root+'chat-shell.css','utf8');
  const parsed=new JSDOM(html),document=parsed.window.document;
  assert.equal(document.compatMode,'CSS1Compat','standards doctype must survive shell generation');
  const styles=[...document.head.querySelectorAll('style,link[rel=stylesheet]')];
- assert.equal(styles.at(-1).getAttribute('href'),'/chat-shell.css','shell overrides belong last in head');
- assert.equal(styles.at(-2).getAttribute('href'),'/accounts.css','account stylesheet precedes shell');
- assert.equal(styles.at(-3).getAttribute('href'),'/control.css','controller stylesheet precedes account overrides');
+ assert.equal(styles.at(-1).getAttribute('href'),'/view-options.css','shared toolbar overrides belong last in head');
+ assert.equal(styles.at(-2).getAttribute('href'),'/chat-shell.css','shell follows account presentation');
+ assert.equal(styles.at(-3).getAttribute('href'),'/accounts.css','account stylesheet follows controller');
  assert.equal(document.body.querySelector('meta,title,style,link[rel=stylesheet]'),null,'BOM/body parsing must not move stylesheet nodes out of head');
  assert(!/animation[^;{}]*infinite|backdrop-filter\s*:|\bfilter\s*:\s*blur/i.test(css),'shell has no perpetual repaint or backdrop blur');
  parsed.window.close();
@@ -39,7 +39,7 @@ function setup(mobile=false,url='http://127.0.0.1:8765/',userAgent='',storage={}
   embed(host,id){embeds.push({host:host.id,id});if(main.parentNode!==host)host.replaceChildren(main);},
   newChat(){newCalls.push(true);},pairPhone(){pairCalls.push(true);}};
  w.eval(`startMonitor=function(){applyView();readHash();};refresh=async()=>{};window.T={settings,views,getSelected:()=>selected,setPage};`);
- w.eval(shell);
+ w.eval(fs.readFileSync(root+'view-options.js','utf8'));w.eval(shell);
  const deliver=control=>{currentControl=structuredClone(control);w.dispatchEvent(new w.CustomEvent('monitor-control-state',{detail:currentControl}));};
  return {dom,w,embeds,newCalls,pairCalls,draft,deliver,mobile(value){isMobile=value;mql.dispatchEvent(new w.Event('change'));},viewport};
 }
@@ -71,6 +71,10 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   assert.equal(d.querySelector('.chat-list-title').textContent,'Build release','title strips appended context');
   assert.equal(d.getElementById('mobile-hourly').textContent,'1.135%','pool sum preserved above 100%');
   assert.equal(d.getElementById('mobile-auth').textContent,'2');
+  d.querySelector('.overview-toolbar .view-options-filter').click();const search=d.getElementById('search');search.focus();
+  assert.equal(mutations(w,()=>{for(let i=0;i<5;i++)w.chatShell.update(structuredClone(base));}).length,0,'overview poll preserves the opened shared sheet and its focused fields');
+  assert.equal(d.activeElement,search);search.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  assert.equal(d.querySelector('.view-options-panel').open,false,'Escape closes the sheet while search is focused');
   const a=d.querySelector(`[data-session="${ids.a}"]`);a.focus();
   let scrollMeasures=0;const feed=overviewCard.querySelector('.feed');
   Object.defineProperty(feed,'scrollHeight',{get(){scrollMeasures++;return 0;},configurable:true});
@@ -176,6 +180,20 @@ for(const hash of ['s','control']){
   assert.equal(w.document.getElementById('overview-workspace').hidden,true);
  }finally{dom.window.close();}
 }
+{
+ const {dom,w,mobile}=setup();
+ try{
+  const d=w.document,density=d.getElementById('density'),view=d.getElementById('view');
+  w.chatShell.update(structuredClone(base));
+  density.value='full';density.dispatchEvent(new w.Event('change',{bubbles:true}));
+  w.T.setPage('tasks');mobile(true);
+  assert.equal(density.closest('#display-panel'),d.getElementById('display-panel'),'inactive overview cannot steal sidebar controls on breakpoint change');
+  w.T.setPage('overview');assert.equal(density.closest('.view-options-panel')!==null,true);
+  assert.equal(density.value,'full');assert.equal(d.getElementById('density'),density);assert.equal(d.getElementById('view'),view);
+  w.T.setPage('tasks');mobile(false);w.T.setPage('overview');
+  assert.equal(density.closest('.overview-toolbar')!==null,true);assert.equal(density.value,'full');
+ }finally{dom.window.close();}
+}
 assert(css.includes('@media(max-width:760px)')&&css.includes('.sidebar-open .app-sidebar'));
 assert(css.includes('.control-composer')&&css.includes('env(safe-area-inset-bottom)'));
 assert(css.includes('@media(prefers-reduced-motion:reduce)'));
@@ -212,7 +230,7 @@ async function fullControllerIntegration(){
  };
  w.eval(`startMonitor=function(){applyView();readHash();};refresh=async()=>{};window.T={settings,views,getSelected:()=>selected,setPage};`);
  w.eval(fs.readFileSync(root+'control.js','utf8'));
- w.eval(shell);
+ w.eval(fs.readFileSync(root+'view-options.js','utf8'));w.eval(shell);
  const tick=()=>new Promise(resolve=>setTimeout(resolve,30));
  try{
   await tick();await tick();
