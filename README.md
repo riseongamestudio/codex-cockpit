@@ -39,14 +39,19 @@ Mục **Tất cả phiên** hiển thị lưới thẻ hội thoại; tải thê
 
 Cài đặt có kiểm tra phiên bản GitHub, thông báo có bản mới và tải ZIP/APK đúng nền tảng. Cập nhật thủ công: thoát Cockpit rồi thay bộ Windows; Android cài APK mới bằng cùng khóa ký, giữ dữ liệu.
 
-Chọn **Kết nối phiên đang mở** để kiểm tra khả năng của chat hiện hữu:
+Mở một chat để Cockpit tự kiểm tra và kết nối nền; ô nhập hiện ngay khi chat hỗ trợ gửi. Không có bước bấm kết nối thủ công:
 
 - **Codex Desktop:** gửi nguyên văn qua kết nối app-tools đã xác minh. Bản Desktop hiện tại chưa công bố lệnh trả lời câu hỏi/duyệt qua kết nối này. Cần bridge registry từ plugin Claude–Codex Bridge hoặc endpoint do Desktop truyền trong môi trường.
-- **CLI dùng chung daemon:** sau thao tác kết nối rõ ràng, Cockpit đăng ký vào đúng runtime đang nạp để nhận câu hỏi/approval và trả lời bằng protocol thật. Không tự bật daemon, tạo engine khác hoặc tiếp nhận phiên chưa được daemon nạp.
+- **CLI đang chạy dùng chung daemon:** mở chat là Cockpit kết nối nền vào đúng phiên để nhận câu hỏi và yêu cầu duyệt. Không tự bật daemon hoặc bắt đầu lượt làm việc mới.
+- **CLI đã dừng:** nếu phiên không còn được ứng dụng khác giữ, Cockpit mở lại đúng ngữ cảnh để bạn tiếp tục. Mở chat không tự gửi tin hoặc chạy model.
 - **CLI độc lập:** gửi tin nhắn thường vào hàng đợi; biên nhận chỉ xác nhận đã xếp hàng, không xác nhận phiên đã xử lý. Chưa có trả lời/Accept native trên đường hàng đợi.
 - **Chat tạo trong Cockpit:** gửi, trả lời câu hỏi và duyệt yêu cầu theo kết nối controller sở hữu.
 
 Mỗi thao tác có UUID và biên nhận lưu đĩa; mất kết nối khi gửi không gây tự gửi lại. Yêu cầu duyệt phải còn chờ và thuộc đúng chat/kết nối. Xem [giới hạn Desktop](docs/external-desktop-integration.md).
+
+Khi chưa cấu hình relay, chat Desktop hỗ trợ gửi tin; câu hỏi và yêu cầu duyệt xử lý tại Codex Desktop. Khi có relay, Cockpit nhận đúng yêu cầu gốc và chỉ gửi đáp án hoặc quyết định bạn đã chọn.
+
+Relay nhận yêu cầu trực tiếp từ Desktop đang ở giai đoạn thử nghiệm và mặc định tắt. Windows ZIP kèm helper trong `desktop-relay/` và [hướng dẫn kiểm tra, kích hoạt](docs/desktop-relay-stage.md). Bản phát hành không tự sửa cấu hình hay khởi động lại Codex Desktop. Khi relay đã được cấu hình và Desktop mở lại, Cockpit hiển thị câu hỏi/yêu cầu thật để bạn trả lời; mở từng chat không cần thao tác kết nối.
 
 ## Build và kiểm tra
 

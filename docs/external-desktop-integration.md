@@ -55,9 +55,12 @@ source includes a `CODEX_CLI_PATH` executable override, but that is a runtime
 selection hook rather than a documented external-client attachment contract.
 The current code removes the Windows registered-core/sandbox metadata for an
 override and only adds `features.windows_sandbox_service=true` for the bundled
-core path. A future relay must therefore be an explicit opt-in, validate the
-same runtime and sandbox/CUA/MCP capabilities, and wait for a user-approved
-Desktop restart. It must not silently patch the signed app, restore private
+core path. The optional [Desktop relay](desktop-relay-stage.md) preserves the original
+engine and uses the public service feature flag. It requires a reviewed
+configuration and a future Desktop startup; current private stdio connections
+cannot be retrofitted. Metadata probes on the tested host reported sandbox
+service readiness `ready`. Native Desktop UI response verification remains
+separate from those protocol and readiness checks. It must not silently patch the signed app, restore private
 environment metadata, or claim that an independently started app-server is the
 existing Desktop chat.
 

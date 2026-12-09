@@ -1425,6 +1425,8 @@ def pet_activity():
                    for item in CONTROL.threads.values()]
     external = globals().get('EXTERNAL')
     if external:
+        pending_ids.update({item['thread_id']: item['key'] for item in external.relay_pending()
+                            if item.get('state') == 'pending'})
         with external.cli.lock:
             pending_ids.update({item['thread_id']: item.get('key') for item in external.cli.pending.values() if item.get('state') == 'pending'})
             threads.extend({'id': item['id'], 'title': item.get('title', 'Chat'), 'status': item.get('status'),
@@ -1442,7 +1444,8 @@ def pet_activity():
         if summary['id'] not in controlled_ids:
             threads.append({'id': summary['id'], 'title': safe_text(str(summary.get('title', 'Chat')), 120),
                             'status': status, 'last_activity': summary.get('last_activity', 0),
-                            'revision': str(summary.get('entries_seen', 0))})
+                            'revision': str(summary.get('entries_seen', 0)),
+                            'request_marker': pending_ids.get(summary['id'])})
     activity = PET_NOTICES.observe(threads, now)
     top = activity[0]['status'] if activity else 'idle'
     state = {'needs_attention': 'needs_attention', 'blocked': 'failed', 'ready': 'done', 'running': 'running', 'idle': 'idle'}[top]
@@ -1968,6 +1971,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ControlError('Cần ghép nối thiết bị để điều khiển', 401)
                 query = parse_qs(url.query, max_num_fields=1)
                 thread_id = query.get('thread_id', [''])[0]
+                candidate = control_resume_candidate(thread_id)
+                if candidate.get('eligible'):
+                    self.json(200, {'thread_id': thread_id, 'transport': 'cockpit', 'can_send': True,
+                                    'can_respond': True, 'reason': ''})
+                    return
                 self.json(200, EXTERNAL.capabilities(thread_id))
             except ControlError as exc:
                 self.json(exc.status, {'error': str(exc)})
@@ -1992,12 +2000,17 @@ class Handler(BaseHTTPRequestHandler):
                 candidate = None
                 if ID_PATTERN.fullmatch(thread) and thread not in CONTROL.threads:
                     candidate = control_resume_candidate(thread)
-                    version = None
-                value = CONTROL.snapshot(thread_id=thread, summary=query.get('summary', ['1'])[0] == '1', version=version)
                 shared = EXTERNAL.snapshot(thread_id=thread, summary=query.get('summary', ['1'])[0] == '1')
-                if shared.get('threads'):
-                    if value.get('unchanged'):
-                        value = CONTROL.snapshot(thread_id=thread, summary=query.get('summary', ['1'])[0] == '1')
+                def combined_version(core):
+                    return int(hashlib.sha256(json.dumps([core, shared, candidate], sort_keys=True,
+                                   separators=(',', ':')).encode()).hexdigest()[:12], 16)
+                with CONTROL.lock:
+                    current_version = combined_version(CONTROL.version)
+                if version == current_version:
+                    value = {'version': current_version, 'unchanged': True}
+                else:
+                    value = CONTROL.snapshot(thread_id=thread, summary=query.get('summary', ['1'])[0] == '1')
+                    value['version'] = combined_version(value['version'])
                     existing = {item['id'] for item in value.get('threads', [])}
                     value['threads'].extend(item for item in shared['threads'] if item['id'] not in existing)
                     value['pending'].extend(shared.get('pending', []))
@@ -2153,6 +2166,7 @@ def main():
         if advertiser:
             advertiser.start()
         MONITOR.start()
+        EXTERNAL.start()
         PET.attach(args.port)
         if __import__("sys").stdout:
             print("Codex Cockpit: http://127.0.0.1:%d" % args.port, flush=True)

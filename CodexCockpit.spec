@@ -19,7 +19,7 @@ if (app / "pets").is_dir():
 binaries = []
 hiddenimports = ["server", "preview", "quota_usage", "control", "notifications", "discovery", "network", "updates",
                  "pet", "pet_actions", "pet_motion", "pet_notifications", "desktop",
-                 "external_control", "external_cli", "external_desktop"]
+                 "external_control", "external_cli", "external_desktop", "desktop_relay"]
 for package in ("webview", "pythonnet", "clr_loader", "zeroconf", "ifaddr", "PIL"):
     package_datas, package_binaries, package_hidden = collect_all(package)
     datas += package_datas

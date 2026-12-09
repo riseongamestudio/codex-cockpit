@@ -41,7 +41,7 @@
   }
  }
  function closeMobileDrawer(){if(mobile()&&drawerOpen())sidebar(false);}
- const appVersion=(navigator.userAgent.match(/CodexCockpitAndroid\/([\w.-]+)/)||[])[1]||'0.1.2';
+ const appVersion=(navigator.userAgent.match(/CodexCockpitAndroid\/([\w.-]+)/)||[])[1]||'0.1.3';
  let updatesStarted=false,updatesBusy=false,updatesTimer,updatesState=null,updatesReturn=null;
  const updatesButton=document.createElement('button');updatesButton.type='button';updatesButton.id='shell-settings';updatesButton.className='shell-icon shell-settings';
  updatesButton.title='Cài đặt';updatesButton.setAttribute('aria-label','Cài đặt');

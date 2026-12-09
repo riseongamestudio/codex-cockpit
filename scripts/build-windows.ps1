@@ -15,8 +15,17 @@ if ($LASTEXITCODE -ne 0) { throw 'Dependency install failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Notice collection failed.' }
 & $buildPython -m PyInstaller --noconfirm --clean CodexCockpit.spec
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
+& $buildPython -m PyInstaller --noconfirm --clean CodexDesktopRelay.spec
+if ($LASTEXITCODE -ne 0) { throw 'Desktop relay helper build failed.' }
 $outputFolder = Join-Path $repoRoot 'dist\CodexCockpit'
+$relayFolder = Join-Path $outputFolder 'desktop-relay'
+New-Item -ItemType Directory -Path $relayFolder -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $repoRoot 'dist\CodexDesktopRelay.exe') -Destination $relayFolder -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts\disable-desktop-relay.ps1') -Destination $relayFolder -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination $outputFolder
+if (Test-Path -LiteralPath (Join-Path $repoRoot 'docs')) {
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'docs') -Destination $outputFolder -Recurse -Force
+}
 if (Test-Path -LiteralPath (Join-Path $repoRoot 'LICENSE')) {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $outputFolder
 }

@@ -27,6 +27,7 @@ sessions = [{'id': '00000000-0000-0000-0000-' + str(i).zfill(12), 'title': title
                                                 ('Choose model direction', 'idle'), ('Polish minimal dark UI', 'running')], 1)]
 fixture = {'now': now, 'loading_sessions': 0, 'pool_health': {'weekly_remaining': 890, 'hourly_remaining': 1135, 'auth_errors': 2},
            'sessions': sessions, 'accounts': [], 'stats': {}, 'warnings': []}
+control = {'version': 1, 'threads': [], 'pending': []}
 report = {'status': 'starting', 'events': [], 'errors': []}
 report_path = ROOT / 'build/native-ui-fixture.json'
 def save():
@@ -47,7 +48,12 @@ class Handler(BaseHTTPRequestHandler):
             mime = 'application/javascript' if path.endswith('.js') else 'text/css' if path.endswith('.css') else 'image/png' if path.endswith('.png') else 'image/svg+xml' if path.endswith('.svg') else 'image/x-icon'
             return self.response((APP/path[1:]).read_bytes(),mime)
         if path == '/api/control/status': return self.response({'local':True,'authenticated':True,'csrf':'fixture'})
-        if path == '/api/control/state': return self.response({'version':1,'threads':[],'pending':[]})
+        if path == '/api/control/state': return self.response(control)
+        if path == '/api/control/external/capabilities':
+            thread_id=parse_qs(urlsplit(self.path).query)['thread_id'][0]
+            return self.response({'thread_id':thread_id,'transport':'cockpit' if thread_id==sessions[0]['id'] else 'desktop',
+                                  'can_send':True,'can_respond':thread_id==sessions[0]['id'],
+                                  'reason':'Synthetic route; no real Codex runtime is contacted.'})
         if path == '/api/control/pet': return self.response(pet)
         if path == '/api/control/desktop': return self.response({'supported':True,'startup':{'enabled':False}})
         if path == '/api/control/updates': return self.response({'current':'0.1.1','latest':'0.1.1','available':False,'checking':False})
@@ -66,6 +72,11 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/fixture/error': report['errors'].append(data); save(); return self.response({})
         if path == '/api/control/pet': pet.update(data); report['events'].append({'pet_patch':data}); save(); return self.response(pet)
+        if path == '/api/control/action' and data.get('action')=='attach':
+            control['version']+=1
+            control['threads']=[{'id':data['thread_id'],'title':'Synthetic auto-open chat','status':'idle','messages':[]}]
+            report['events'].append({'auto_attach':data['thread_id']});save()
+            return self.response({'accepted':True,'thread_id':data['thread_id']})
         return self.response({'csrf':'fixture'})
 
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
@@ -88,7 +99,7 @@ def loaded():
             report['filter']['outsideClosed']=window.evaluate_js("document.getElementById('display-panel').hidden")
             window.evaluate_js("document.querySelector('.chat-list-row').click()")
             time.sleep(1)
-            report['chat']=window.evaluate_js("({overviewHidden:document.getElementById('overview-workspace').hidden,readonlyVisible:!document.getElementById('detail').hidden})")
+            report['chat']=window.evaluate_js("({overviewHidden:document.getElementById('overview-workspace').hidden,composerVisible:[...document.querySelectorAll('.control-composer')].some(e=>!e.hidden),connectButtons:document.querySelectorAll('.external-connect').length})")
             window.evaluate_js("document.getElementById('shell-settings').click()")
             time.sleep(2)
             report['picker']=window.evaluate_js("({cards:document.querySelectorAll('#settings-pet-character button').length,loaded:[...document.querySelectorAll('#settings-pet-character img')].filter(i=>i.complete&&i.naturalWidth>0).length})")
