@@ -5,7 +5,13 @@ The complete phone-message audit is now in [request audit](request-audit-2026-12
 lines, individual status/evidence/limits. This is the pending-requirements index;
 do not replace it with an overall done claim from release or test success.
 
-Newest continuation: [validation020](validation-020.md) records installed notification preferences, automatic same-PC recovery, final Android update and actual full95-line expansion. The overall goal remains unfinished.
+Newest continuation: [validation020](validation-020.md) includes the public GitHub
+release and legacy-page update fix; the human confirmed phone installation.
+Named source-chat links and three-line incoming folds are installed and runtime
+checked in a narrow Windows view. The registered worker gateway is a reviewed,
+packaged opt-in candidate; existing Main delivery/wake waits for MAIN_READY.
+Current detailed continuation is in [active work](active-work-2026-12-12.md).
+The overall goal remains unfinished.
 
 Newest live proof: [original native validation](validation-019-native.md).
 After the user's restart, native async answer, Android text/image/file, actual
