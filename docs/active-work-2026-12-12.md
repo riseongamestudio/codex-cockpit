@@ -1,5 +1,65 @@
 # Active Cockdex work, 2026-12-12
 
+## Live continuation checkpoint 20:20 +07
+
+20:33 update: static hotfix commit a7ac28e is installed under Cockdex/_internal.
+Actual HTTP GET /, /control.js and /control.css confirms new markers. Focused
+assistant-control presentation tests PASS; complete/mixed-prose/streaming/lazy
+heartbeat display and safe Markdown links covered. This is not OPPO screenshot
+proof. Source/UI agents are all SAFE and terminal. Watchdog source
+work/private/codex_reload_watchdog.py SHA4319a0715dbefbb398e72fb5de05a2cef75e44843a1ff4970920ef6acca9a07c
+passed independent review, mock tests and actual Task Scheduler READ-ONLY
+inspection exit0 of55064/31984/90812. Task Cockdex-Registered-Reload-20261212
+currently has only an inspect action; no execution permit exists.
+Official heartbeat3ea6b575-e896-4177-936f-0cf5abdb63ea created/ACTIVE, exact root
+target verified in codex.db with next_run_at1797082320000. Delete it after actual
+post-reload continuation; do not confuse its wake with CLI worker wake.
+FishSort root now READY_HELD tests terminal; Publisher fresh READY_HELD with
+Console tabs204561175 and204561182 marked handoff; Main/ABook final fresh
+checkpoints are still pending. Refresh binding not_before/valid_until only after
+all checkpoints, then independent watchdog READY token, then permit. Do not
+execute using expired candidate binding from20:28. Edge is now open on exact
+RiseOn extensionf09b2d61-35b5-4c87-97bc-7ebc6b765ebc; own example→IANA click/read
+PASS, probe tab closed, Publisher has independently recovered Console.
+
+This section supersedes the older runtime/restart descriptions below.
+Public release is021; current fixes are not a completed022 release.
+The previous restart closed Codex but failed reopening because it launched the
+update trampoline `app/Codex.exe`. The user reopened it. Actual current main55064
+uses engine63744; old orphan relay31984/engine90812 still owns the canonical
+registry. Android one-tap Send generated one POST but failed400 through that old
+closed transport: this is NOT a successful send.
+
+Relay source commit4780cb5 fixes exact Desktop owner lifetime, EOF/closed-stream
+errors, transport-vs-JSON status, uncertain-send no-replay, and complete attachment
+batches. Owner/closed-transport/17image+23file suites passed independently.
+Frozen helper installed separately at
+`C:/Users/NGDtuanh/AppData/Local/Programs/Cockdex/desktop-relay/worker-count-lifetime-20261212/CodexDesktopRelay.exe`,
+SHA256 `9fdcdad13261e86350375737ca9bf537617cd7aaf4ec8d29495f11ca73537fe1`.
+Live plan/User CODEX_CLI_PATH reversibly staged/read back at20:19:54; backup
+`C:/Users/NGDtuanh/.cockdex/worker-pilot-20261212/backup/20261212T131954Z-lifetime`.
+Plan SHA256 `e1e8be6a609ec470eea10321123b105b56529748446ca01e99008dd57fda0c2e`.
+No owner/registry takeover or new activation has occurred. No restart task is armed.
+
+Main/ABook five-minute HOLD released explicitly at20:20 because watchdog was not
+ready; collect fresh actual checkpoints before closing. Publisher is SAFE/HELD.
+FishSort root was asked for a new small checkpoint. Preserve ABook gate85560 and
+launcher55360, all services/devices/external emulators. Only exact proven old
+orphan31984/90812 may be retired under the reviewed reload plan. Registered AUMID
+`OpenAI.Codex_2p2nqsd0c76g0!App` is the supported activation target. An independent
+armed reopen guard, durable report and official heartbeat must precede close.
+Measure actual fresh main + new owner epoch/helper hash/features, then send
+supported followups to Main/ABook/Publisher/FishSort immediately. Worker active
+delivery and idle-wake remain UNPROVEN; do not send test events before activation.
+
+Latest UI source: question preview hidden when expanded, long path/options wrap,
+focused test passed; sender agent is now fixing raw mixed-prose heartbeat blocks
+and inline Markdown links from the ABook screenshot. This must stay presentation
+only and preserve fenced/quoted literals. Native gallery/camera source compiled
+but needs picker identity/navigation cancellation fixes, rwt provider support,
+camera-first fixture correction and runtime proof before release. Tray-only
+launch source fix passed tests but is not installed. Whole goal remains active.
+
 The overall goal is unfinished. Do not claim all requirements complete.
 Current detailed evidence: [validation020](validation-020.md),
 [original native019](validation-019-native.md),
