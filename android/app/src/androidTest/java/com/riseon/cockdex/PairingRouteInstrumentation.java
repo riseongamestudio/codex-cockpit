@@ -37,6 +37,10 @@ public final class PairingRouteInstrumentation extends Instrumentation {
     private static boolean same(Object left, Object right) { return left == null ? right == null : left.equals(right); }
 
     @Override public void onStart() {
+        if(arguments!=null && "true".equals(arguments.getString("single_tap_qa"))) {
+            new SingleTapSendFixture(this).run();
+            return;
+        }
         if(arguments!=null && "true".equals(arguments.getString("native_attachments_qa"))) {
             new NativeAttachmentsFixture(this,"true".equals(arguments.getString("gallery_focus_only"))).run();
             return;

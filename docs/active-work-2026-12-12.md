@@ -370,3 +370,23 @@ NormalfullExit/reopen viausualshortcut is acceptable; customlauncher is only
 deterministicfallback if measuredstaleenv. No measuredreason ordinaryshortcut
 afterbroadcastmustfail. Candidate/backup still staged; no unexpectedrollback.
 Do not claim allownerSAFE from expiredready. Rootallwriters/jobsareterminal.
+
+## Automatic restart explicitly authorized by owner
+
+User asks script restart + selfwake, no manualstep. ABook fresh READY_HELD has
+no automaticdeadline/resume; Main andABook supportedread bothidle at12:03UTC.
+All rootagentsSAFE. Root private script Restart-Codex-once.ps1 exactPID/create
++candidatehash/liveplan/Userenv/freshownercheckpoint, gracefulclose then exact
+mainstoponlyifneeded (owner authorized), no process tree/service/otherjobs,
+officiallauncher newenv; immutablebackup previousstaging retained.
+
+Tool-created heartbeat d6d12228-a2e4-40df-86d5-d2f8dde7d941 ACTIVE targets this
+exactchat, every2min COUNT2 to have one futureoccurrence (COUNT1 rejected as
+no future run). DELETE immediately after wake/continuation so it doesnotrepeat.
+This schedulerwake is NOT evidence worker gateway idleMainwake.
+
+User newbug: firstmobileSendtap onlyclosesIME. Rootcontrolhotfix8a6900b pushed
+and staticinstalled: sendbuttonpointerdownprevents focus/IMEshift beforeclick.
+JSfocusregressionPASS. NativeSingleTapSendFixture compiled, notinstalled/run;
+agentSAFE nojobs. Resumeactualone-tapSendQA5558 afterrestart. Newtestfixture
+uncommitted butdurable; package021public assets remainimmutable.
