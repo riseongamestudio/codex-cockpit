@@ -1,7 +1,7 @@
 # Cockdex 0.1.22 verification
 
-Release preparation is active. This file separates measured results from remaining
-release gates; it is not a claim that the overall user goal is complete.
+Release0.1.22 is public. This file separates measured results from remaining
+goal checks; publication is not a claim that the overall user goal is complete.
 
 ## Measured after coordinated reload
 
@@ -61,10 +61,13 @@ release gates; it is not a claim that the overall user goal is complete.
   and healthy HTTP backend, matching saved tray-only mode.
   `work/windows-022-install.json`, `work/windows-022-tray-runtime.json`.
 - Signed Android0.1.22/code23 and release lint passed; signature retains the
-  original release certificate. Publish immutable new assets and check public
-  update discovery/download hashes after final build and source verification.
+  original release certificate. Public GitHub release/tagc47be06 has APK/ZIP/
+  SHA256SUMS. Downloaded public APK matches the signed digest. Actual installed
+  updater reports022 available for Android016/020/021 and latest for022;
+  GitHub asset digests match localAPK/ZIP. Previous021 digests unchanged.
   Installed PC public APK endpoint already advertises022/code23 and the exact
   verified signed APK digest. Source release checks:87/87 Python,29/29 JavaScript.
+  `work/release022/live-updater.json`, `work/release022/artifacts.json`.
 - No physical OPPO/hotspot, large real library beyond200 photos, all OEM camera
   apps, Windows reboot, or all future Codex updates are claimed by these tests.
 

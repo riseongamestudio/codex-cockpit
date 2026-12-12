@@ -2,6 +2,16 @@
 
 ## Live continuation checkpoint 20:20 +07
 
+21:29 RELEASE022 PUBLIC VERIFIED: tag/sourcec47be06072a0aef97f2fbfe996973a6f1806b0aa,
+https://github.com/riseongamestudio/Cockdex/releases/tag/v0.1.22 . PublicAPK
+download/hash matched d8c34682…; Windowsasset digest42a54321… matches. Actual
+installedPC updater offers022 to Android016/020/021, latest for022;021 asset
+digests unchanged. Source goal still active: IdlePilot preparedunsent awaiting
+Mainnaturalcheckpoint, fullrequirementaudit ongoing. Main/ABook/Publisher/
+FishSort allresumed, no newglobalrestart. Ownnativecamera+questiontestpackages
+alreadyuninstalled; emulator5558pairingdigestunchanged. New022PCordinarynoarg
+launch staysonlytray actualtwoCockdexprocesses/no visibleownedwindow.
+
 21:26 authoritative current update (supersedes all earlier pending-reload text):
 corrected automatic reload completed, main77068 and canonical28552/85768 epoch
 43a961fa… actual9fd helper alive and worker flags verified. All other chats were
