@@ -202,6 +202,15 @@ function collaboratorSource(unit){
  const id=typeof unit.source_thread_id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(unit.source_thread_id)?unit.source_thread_id.toLowerCase():'';
  const title=typeof unit.source_title==='string'&&unit.source_title.trim()?unit.source_title.trim().slice(0,400):id?id.slice(0,8):'không rõ';
  const kind={completed:'Hoàn tất',blocked:'Bị chặn',failed:'Thất bại',progress:'Tiến độ',question:'Câu hỏi'}[unit.worker_event_kind];
+ const author=unit.author_provenance==='verified_bridge_projection_v1'&&['claude','codex'].includes(unit.author_app)&&typeof unit.author_id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(unit.author_id);
+ if(!worker&&author){
+  const label=unit.author_app==='claude'?'Claude':'Codex'+(typeof unit.author_title==='string'&&unit.author_title.trim()?' · '+unit.author_title.trim().slice(0,400):'');
+  const name=node(unit.author_app==='codex'?'a':'span',label,'chat-collaborator-author');name.title=(unit.author_app==='claude'?'Phiên Claude':'Phiên Codex')+' · '+unit.author_id;
+  if(unit.author_app==='codex'){name.href='#s='+unit.author_id;name.onclick=event=>{if(window.chatShell?.choose){event.preventDefault();window.chatShell.choose(unit.author_id);}};}
+  header.append(name);
+  if(id){const carrier=node('small',' · qua chat '+title,'chat-collaborator-transport');carrier.title='Chat chuyển tin · '+id;header.append(carrier);}
+  return header;
+ }
  if(!worker)header.append(document.createTextNode('Qua chat '));
  const label=worker?'Worker '+(id?id.slice(0,8):'không rõ'):title;
  if(id){const link=node('a',label,'chat-collaborator-link');link.href='#s='+id;link.title=(worker?'Phiên worker':'Chat chuyển tin')+' · '+title+' · '+id;link.onclick=event=>{event.stopPropagation();if(window.chatShell?.choose){event.preventDefault();window.chatShell.choose(id);}};header.append(link);}else header.append(document.createTextNode(label));
@@ -449,7 +458,12 @@ function renderLongMessage(unit,sessionId,scope){
  const draw=()=>{
   const message=expanded?fullMessageCache.get(cacheKey):null;
   const rendered={...unit,...message,text_more:false};
-  if(unit.kind==='collaborator')for(const key of ['source_thread_id','source_title','message_source','worker_event_kind'])if(Object.hasOwn(unit,key))rendered[key]=unit[key];
+  if(unit.kind==='collaborator'){
+   for(const key of ['author_app','author_id','author_title','author_provenance','bridge_message_id','bridge_message_sha256','display_text'])delete rendered[key];
+   for(const key of ['source_thread_id','source_title','message_source','worker_event_kind','author_app','author_id','author_title','author_provenance','bridge_message_id','bridge_message_sha256'])if(Object.hasOwn(unit,key))rendered[key]=unit[key];
+   if(Object.hasOwn(unit,'display_text'))rendered.display_text=unit.display_text;
+   else if(message?.display_text&&unit.author_provenance==='verified_bridge_projection_v1'&&message.author_provenance===unit.author_provenance&&message.bridge_message_id===unit.bridge_message_id&&message.bridge_message_sha256===unit.bridge_message_sha256&&message.author_id===unit.author_id&&message.author_app===unit.author_app)rendered.display_text=message.display_text;
+  }
   const article=renderUnit(rendered,sessionId,scope,{collaboratorExpanded:expanded,suppressCollaboratorToggle:true,assistantPartial:!expanded&&unit.kind==='assistant'});
   if(unit.kind==='user'||unit.automation?.kind==='heartbeat'){
    for(const button of article.querySelectorAll(':scope > .more-button'))button.remove();
@@ -489,7 +503,7 @@ function renderUnit(unit,sessionId,scope='detail',options={}){
    article.append(collaboratorSource(unit));
   }
   if(unit.automation&&unit.automation.kind==='heartbeat'){article.classList.add('chat-automation');article.append(node('div','Nhắc lịch','chat-automation-label'));}
-  const rawText=String(unit.text||'');
+  const rawText=unit.kind==='collaborator'&&unit.author_provenance==='verified_bridge_projection_v1'&&typeof unit.display_text==='string'?unit.display_text:String(unit.text||'');
   const cleanText=unit.kind==='user'?rawText.replace(/^\s*<(codex_internal_context|external_goal_objective)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/i,'').trim():unit.kind==='assistant'?assistantDisplayText(rawText,unit.streaming===true||unit.pending===true||options.assistantPartial===true):rawText;
   if(rawText.trim()&&!cleanText||unit.kind==='assistant'&&/^\s*::browser-complete\{[^\r\n]*\}\s*$/.test(rawText)){
    article.style.display='none';

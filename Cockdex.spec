@@ -30,7 +30,7 @@ if (app / "pets").is_dir():
 binaries = []
 hiddenimports = ["server", "preview", "quota_usage", "control", "notifications", "discovery", "network", "updates",
                  "pet", "pet_actions", "pet_motion", "pet_notifications", "desktop",
-                 "external_control", "external_cli", "external_desktop", "desktop_relay"]
+                 "external_control", "external_cli", "external_desktop", "desktop_relay", "bridge_provenance"]
 for package in ("webview", "pythonnet", "clr_loader", "zeroconf", "ifaddr", "PIL"):
     package_datas, package_binaries, package_hidden = collect_all(package)
     datas += package_datas
@@ -46,13 +46,13 @@ a = Analysis([str(app / "main.py")], pathex=[str(app), str(generated)], binaries
              noarchive=False)
 pyz = PYZ(a.pure)
 version_resource = VSVersionInfo(
-    ffi=FixedFileInfo(filevers=(0, 1, 23, 0), prodvers=(0, 1, 23, 0), OS=0x40004, fileType=1),
+    ffi=FixedFileInfo(filevers=(0, 1, 24, 0), prodvers=(0, 1, 24, 0), OS=0x40004, fileType=1),
     kids=[
         StringFileInfo([StringTable("040904B0", [
             StringStruct("FileDescription", "Cockdex"),
             StringStruct("ProductName", "Cockdex"),
-            StringStruct("FileVersion", "0.1.23"),
-            StringStruct("ProductVersion", "0.1.23"),
+            StringStruct("FileVersion", "0.1.24"),
+            StringStruct("ProductVersion", "0.1.24"),
         ])]),
         VarFileInfo([VarStruct("Translation", [0x409, 1200])]),
     ],

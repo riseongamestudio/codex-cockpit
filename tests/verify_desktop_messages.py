@@ -1,5 +1,6 @@
 """Only actual Desktop incoming surfaces become collaborator messages."""
 import copy
+import hashlib
 import html
 from pathlib import Path
 import sys
@@ -16,7 +17,8 @@ payload = {'type': 'function_call_output', 'name': 'send_message_to_thread', 'na
 original = {'type': 'response_item', 'timestamp': '2026-12-12T00:00:00Z', 'payload': payload}
 mirror_payload = {**payload, 'type': 'FunctionCallOutput'}
 mirror = {'type': 'event_msg', 'timestamp': '2026-12-12T00:00:00Z', 'payload': {'type': 'item_completed', 'item': mirror_payload}}
-expected = {'text': body, 'source_thread_id': THREAD, 'message_id': MESSAGE}
+expected = {'text': body, 'source_thread_id': THREAD, 'message_id': MESSAGE,
+            'native_text_sha256': hashlib.sha256(body.encode('utf-8')).hexdigest()}
 assert extract_incoming(original) == extract_incoming(mirror) == expected
 before = copy.deepcopy(original);extract_incoming(original);assert original == before
 assert 'author' not in expected and 'role' not in expected, 'Transport must not invent Claude/human identity'

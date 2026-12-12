@@ -67,6 +67,11 @@ Relay nhận yêu cầu trực tiếp từ Desktop đang ở giai đoạn thử 
 
 ## Build và kiểm tra
 
+Tin nhận qua bridge có tác giả đã xác minh (Claude/Codex) hiển thị riêng với chat
+chuyển tin. Khi không có biên nhận phù hợp, app giữ nhãn “Qua chat …”. Bản Windows
+kèm plugin gửi metadata này trong `integrations/bridge-claude-codex`; xem
+[bản sửa 0.1.24](docs/release-0.1.24.md) để biết cách cài và giới hạn của nhãn native.
+
 Windows: Python 3.11 x64, chạy `./scripts/build-windows.ps1`. Script kiểm dependency đã pin trong `.build-env` và chỉ cài lại khi thiếu/khác phiên bản, đóng gói Python, kiểm tra backend rỗng, WebView2 native và mDNS, rồi xuất ZIP cùng SHA-256.
 
 Windows ZIP kèm CLI độc lập `CockdexWorker.exe` để worker báo kết quả về một Main

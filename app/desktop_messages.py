@@ -5,6 +5,7 @@ author; consumers should render a generic collaborator role and preserve it as
 metadata, rather than infer identity from the prose or carrier chat name.
 """
 import html
+import hashlib
 import json
 import re
 
@@ -40,6 +41,7 @@ def extract_incoming(row):
         return None
     identifier = item.get('id')
     return {'text': text, 'source_thread_id': match[1],
+            'native_text_sha256': hashlib.sha256(text.encode('utf-8')).hexdigest(),
             'message_id': identifier if isinstance(identifier, str) and _MESSAGE_ID.fullmatch(identifier) else None}
 
 

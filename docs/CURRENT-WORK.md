@@ -2,6 +2,43 @@
 
 ## Current continuation checkpoint
 
+PC0.1.24 is built and installed (no Codex restart); public release packaging is
+the remaining publication step in this continuation. Android remains023/code24,
+unchanged signed APK. Exact installed PC SHA91d098c239b3918e927cc96fc505f6b5d16d7f66122076f24ba6fa1fd07fd05e;
+worker1bec/activeRelay9fd/pairedidentity are unchanged.95Python/33JS passed,
+including39publisher fixtures, plus frozenbackend/nativeWebView2smokes.
+
+Claude author projection is now implemented, independently reviewed and actually
+visible through installed native WebView2 using two original historical Claude
+items, supported list_received receipts, exact nativeIDs/digests and unchanged
+raw text. Actual446/986px views had zero horizontal overflow. Old legacy headers
+are hidden only after full native+independentbody hash validation. Actual Main
+peer fallback remains `Qua chat Main`; it does not acquire a fabricated author.
+Evidence: work/{bridge-history-migration-024,source-bridge-history-runtime-024,
+bridge-installed-ui-024,installed-native-source-readback-024,windows-024-install}.json.
+
+Supported bridge installer --claude succeeded, current installed publisher
+SHA32334280b775b0d47c6eb5c5a0082a8b7b4c8f588435efdbc8c9d2ea362110ce.
+No Claude session was live, so normal future-send hook is source/fixture-proven,
+not a new live-send claim. --all made no changes: it protected an older customized
+Codex plugin cache. That cache was not moved/deleted/bypassed; only the sending
+Claude side needed upgrade. Vendored plugin ships with ordinary installer and
+guidance, no extra user AGENTS. The host's own native Codex sender chip remains
+outside this display projection; no sender or authority substitution was used.
+
+The exact retired Firebase client config was independently rechecked as old
+projectcockdex (currentAndroid=cockdex-riseon), then removed with a narrower
+single-file PowerShell operation. The3verified-empty migration/backupdirs and
+the actual024installbackup were removed separately after native/health proof.
+Earlier combined-review rejection remains historical, not an NTFS error.
+
+No peer/global HOLD, Codex restart or OPPO action is pending. The root-owned
+emulator5558 has not been touched in this continuation. Remaining verification
+limits are recorded in completion-audit-024.md. Do not wake native_approval_audit;
+the user's stop request was applied with interrupt_agent.
+
+## Previous 0.1.23 checkpoint
+
 Public release is023/source86a8fcc;023 is installed on PC and debug Android023/code24
 on owned emulator5558. Signed023/code24 release assembly/lint/certificate passed,
 APK06b4d396b26a5ce5b986f5d4f0fdce7783e9a50828869d4aeb5eaeb4654ec540.

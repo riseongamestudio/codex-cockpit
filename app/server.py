@@ -549,7 +549,9 @@ class Session:
                 if len(self.collaborator_seen) > 256:
                     self.collaborator_seen.pop(next(iter(self.collaborator_seen)))
             self.entry('collaborator', incoming['text'], ts,
+                       recipient_thread_id=self.id,
                        **{key: incoming[key] for key in ('source_thread_id', 'message_id',
+                           'native_text_sha256',
                            'message_source', 'worker_event_id', 'worker_event_kind',
                            'worker_registration_id', 'worker_payload_hash') if key in incoming})
             return
@@ -1047,6 +1049,7 @@ class SessionCache:
                     pass
             session.timeline = deque(data["timeline"], maxlen=MAX_ENTRIES)
             if (data.get('incoming_messages_metadata') is not True
+                    or data.get('bridge_provenance_bindings') is not True
                     or data.get('worker_event_metadata') is not True) and session.entries_seen:
                 # Existing offsets already index the authoritative output once.
                 # Re-project only the bounded tail; older incoming messages are
@@ -1097,6 +1100,7 @@ class SessionCache:
             session.duplicates = {k: (bytes.fromhex(v[0]), v[1]) for k, v in data["duplicates"].items()}
             session.caught_up = offset == stat.st_size
             session.cache_display_upgrade_pending = (data.get('question_reply_metadata') is not True
+                                                     or data.get('bridge_provenance_bindings') is not True
                                                      or data.get('lazy_message_metadata') is not True)
             if session.cache_display_upgrade_pending and session.entries_seen:
                 # Preserve the complete offset checkpoint. A 63-entry replay
@@ -1146,6 +1150,7 @@ class SessionCache:
                     entry.update(text="", lazy=True)
                 timeline.append(entry)
             data = {"version": self.VERSION, "question_reply_metadata": True, "lazy_message_metadata": True,
+                    "bridge_provenance_bindings": True,
                     "oversized_tool_output_metadata": True,
                     "incoming_messages_metadata": True, "worker_event_metadata": True, "automation_message_metadata": True, "path": str(session.path.resolve()),
                     "identity": list(session.identity), "offset": session.offset,
@@ -1910,10 +1915,25 @@ class Monitor:
         Presentation-only metadata is refreshed independently from transcript and
         feed checkpoints, so renames do not require rereading a large rollout.
         """
+        from bridge_provenance import BridgeProvenance, verified_display_text
+        if not hasattr(self,'bridge_provenance'):
+            self.bridge_provenance=BridgeProvenance()
+        projected=[]
+        for entry in entries:
+            author_fields={'author_app','author_id','author_title','author_provenance','bridge_message_id','bridge_message_sha256','display_text'}
+            raw={key:value for key,value in entry.items() if key not in author_fields} if author_fields.intersection(entry) else entry
+            claim=self.bridge_provenance.lookup(raw)
+            if claim:
+                display=verified_display_text(raw,claim)
+                projected.append({**raw,**claim,**({'display_text':display} if display is not None else {})})
+            else:projected.append(raw)
+        entries=projected
         identifiers = {entry.get('source_thread_id') for entry in entries
                        if entry.get('kind') == 'collaborator' and entry.get('message_source') != 'cockdex_worker'
                        and isinstance(entry.get('source_thread_id'), str)
                        and ID_PATTERN.fullmatch(entry['source_thread_id'])}
+        identifiers.update(entry['author_id'] for entry in entries if entry.get('author_app')=='codex'
+                           and isinstance(entry.get('author_id'),str) and ID_PATTERN.fullmatch(entry['author_id']))
         if not identifiers:
             return entries
         if not hasattr(self, 'source_title_lock'):
@@ -1948,10 +1968,16 @@ class Monitor:
                     self.source_title_cache.move_to_end(key)
                 while len(self.source_title_cache) > 4096:
                     self.source_title_cache.popitem(last=False)
-        return [{**entry, 'source_title': titles[entry['source_thread_id']]}
-                if entry.get('kind') == 'collaborator' and entry.get('message_source') != 'cockdex_worker'
-                and isinstance(entry.get('source_thread_id'), str)
-                and entry.get('source_thread_id') in titles else entry for entry in entries]
+        result=[]
+        for entry in entries:
+            extra={}
+            if entry.get('kind')=='collaborator' and entry.get('message_source')!='cockdex_worker':
+                if isinstance(entry.get('source_thread_id'),str) and entry['source_thread_id'] in titles:
+                    extra['source_title']=titles[entry['source_thread_id']]
+                if entry.get('author_app')=='codex' and entry.get('author_id') in titles:
+                    extra['author_title']=titles[entry['author_id']]
+            result.append({**entry,**extra} if extra else entry)
+        return result
 
     def rendered_units(self, session, limit=None, now=None, include_live=True, full=False, compact=False, raw_limit=None, enrich_sources=True):
         """One public transcript model for both card and detail components."""
@@ -2020,6 +2046,7 @@ class Monitor:
                 unit['automation'] = entry['automation']
             if kind == 'collaborator':
                 unit.update({key: entry[key] for key in ('source_thread_id', 'message_id',
+                    'recipient_thread_id', 'native_text_sha256',
                     'message_source', 'worker_event_id', 'worker_event_kind',
                     'worker_registration_id', 'worker_payload_hash') if key in entry})
             if entry.get('text_more'):
@@ -2113,6 +2140,7 @@ class Monitor:
                 result[-1]['automation'] = entry['automation']
             if entry['kind'] == 'collaborator':
                 result[-1].update({key: entry[key] for key in ('source_thread_id', 'message_id', 'message_source',
+                    'recipient_thread_id', 'native_text_sha256',
                     'source_title', 'worker_event_id', 'worker_event_kind', 'worker_registration_id', 'worker_payload_hash') if key in entry})
                 source = entry.get('source_thread_id')
                 if entry.get('message_source') != 'cockdex_worker' and isinstance(source, str) and ID_PATTERN.fullmatch(source):
@@ -2180,6 +2208,7 @@ class Monitor:
             return None
         entry = entries[ordinal]
         message = {key: entry[key] for key in ('kind', 'text', 'image_count', 'question_replies',
+            'recipient_thread_id', 'native_text_sha256',
             'source_thread_id', 'message_id', 'message_source', 'worker_event_id',
             'worker_event_kind', 'worker_registration_id', 'worker_payload_hash', 'automation') if key in entry}
         # A one-line expansion cannot infer preceding requests. Reuse only an
