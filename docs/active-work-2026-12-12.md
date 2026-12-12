@@ -236,7 +236,12 @@ Actual narrow Windows WebView shows original “Qua chat Main”,76.5px collapse
 and446.25px expanded, exact Main navigation and Back. Evidence:
 work/named-incoming-runtime.json. Actual5558 native tap expands950chars from
 76.5px to525px without horizontal overflow, but its native screenshot stalled;
-DOM/input proof is not a visual PASS. Separate emulator recovery is in progress.
+DOM/input proof is not a visual PASS. A paired-userdata-preserving software-GPU
+cold boot did not fix native presentation; a one-marker minimal DOM also paints
+only in CDP, so there is no evidence this is specific to chat length or CSS.
+The original page and pairing were restored. Evidence:
+work/emulator-020-minimal-native-probe.json. Native visual remains an explicit QA
+infrastructure limit; no product GPU workaround was added.
 No message or permission was submitted. The source ID remains transport metadata,
 not proof of a human/Claude author. No Codex restart or APK update was required.
 
@@ -246,3 +251,13 @@ Fish Sort sent SAFE RESTART CHECKPOINT (APK/save restored, real Home, no owned
 Unity/build/collector, Redmi reservation released). Main explicitly remains NOT
 READY while its Localization batch and new Unity research are active. Do not
 activate candidate or restart until separate MAIN_READY. Loaded019/config intact.
+
+## Latest source checkpoints
+
+GitHub main includes implementation0e05861 and audit updates80cfea5/f2faa21.
+Installed incoming UI is the frozen build in work/incoming-ui; loaded019 and
+active integration settings are unchanged. Source-title/fold tests, independent
+review, full npm suite, frozen smoke and actual Windows runtime pass. Android
+native tap/DOM plus CDP rendering pass; framebuffer presentation does not.
+The app is left on its paired root chat, and the owned debug forward was removed.
+Do not activate the worker candidate until the separate MAIN_READY signal.
