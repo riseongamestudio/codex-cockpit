@@ -113,3 +113,16 @@ SHA256: 0f3c75c572a5d0dd67424d44fc78fcdf8a587511b62ba8382d361488ae0079dc.
 Frozen Windows021 smoke passes and final UI/backend is installed preserving
 the loaded019 Relay. Public release and live worker gateway pilot remain
 separate pending steps.
+
+## Public release verified
+
+v0.1.21 is public at the fixed RiseOn Cockdex GitHub repository, tag target
+dde0acdd994d99234aff3a967c6f420be7056055. GitHub asset digests match the signed
+APK and packaged Windows ZIP. A fresh public APK download matches
+0f3c75c572a5d0dd67424d44fc78fcdf8a587511b62ba8382d361488ae0079dc.
+Windows ZIP SHA256: 0c60c4ff113a4d38e946c8088b11fc05d3aad4a6b348780be25ee969f5ceaf73.
+ZIP integrity and embedded signed Android manifest match. Installed live updater
+returns native Android020→021 available=true, legacy016→021 true, and native021
+plus Windows021 available=false. Existing v020 asset digests remain unchanged.
+Evidence: work/release021/artifacts.json, published-verification.json and
+live-updater.json. Physical OPPO installation/readback remains unmeasured.

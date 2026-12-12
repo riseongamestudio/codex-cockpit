@@ -357,3 +357,16 @@ and outsidechangeguards; never restore staleactive.json or killunrelatedjobs.
 Source935d906 onmain pushed. Onlygeneratedsession-cachebenchmark remainsdirty.
 Public021 release notyetpublished; artifacts need Windowshelperpackaging and
 releasechecksum/sourcebinding. Android021 signedSHA0f3c75c5... finalBackfixincluded.
+
+## Public021 finished; coordinated reload still pending
+
+Published immutablev021 targetdde0acd, APK/Windows/checksums; publicAPKdownload
+and assetdigests verified. Installed updater020/016→021 availabletrue and
+021→latestfalse verified. v020unchanged. validation-021.md has hashes/evidence.
+
+18:50:47+07 ownerstillold epoch0a31b124..., workerflagsabsent. ABook18:50READY
+expired; freshcheckpoint requested, Mainnotified. No restart or livepilot yet.
+NormalfullExit/reopen viausualshortcut is acceptable; customlauncher is only
+deterministicfallback if measuredstaleenv. No measuredreason ordinaryshortcut
+afterbroadcastmustfail. Candidate/backup still staged; no unexpectedrollback.
+Do not claim allownerSAFE from expiredready. Rootallwriters/jobsareterminal.
