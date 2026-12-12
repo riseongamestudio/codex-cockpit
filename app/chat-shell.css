@@ -467,3 +467,5 @@ button:disabled{cursor:default}
 @media(max-width:760px){.shell-agent-options .view-options{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto}.shell-agent-options .view-options-count{grid-column:1/-1;justify-self:end;margin:0}.shell-agent-options{margin-bottom:22px}}
 
 @media(max-width:760px){.shell-agent-options .view-options{height:auto;min-height:36px}}
+
+.control-composer .control-attachment>button.control-attachment-open{display:block;grid-column:auto;grid-row:auto;width:64px;height:64px;min-height:64px;padding:0;border:0;border-radius:6px;background:transparent;font-size:inherit;cursor:zoom-in}

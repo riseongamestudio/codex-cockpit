@@ -213,9 +213,37 @@ function rememberExpansion(details,key,onOpen){
  details.ontoggle=()=>{if(!details.isConnected)return;if(details.open){expandedUnits.add(key);onOpen?.();}else expandedUnits.delete(key);};
  return details;
 }
+function assistantDisplayText(value,streaming=false){
+ const text=String(value||''),protectedRanges=[];let offset=0,fence=null;
+ for(const line of text.match(/[^\n]*(?:\n|$)/g)||[]){
+  const marker=/^ {0,3}(`{3,}|~{3,})/.exec(line);
+  if(fence){protectedRanges.push([offset,offset+line.length]);if(marker&&marker[1][0]===fence[0]&&marker[1].length>=fence.length&&!line.slice(marker[0].length).trim())fence=null;}
+  else if(marker){fence=marker[1];protectedRanges.push([offset,offset+line.length]);}
+  else if(/^(?: {0,3}>| {4}|\t)/.test(line))protectedRanges.push([offset,offset+line.length]);
+  else{const code=/(`+)(.*?)\1/g;let match;while((match=code.exec(line)))protectedRanges.push([offset+match.index,offset+match.index+match[0].length]);}
+  offset+=line.length;
+ }
+ const uuid='[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',head=new RegExp('^<heartbeat>\\s*<automation_id>('+uuid+')</automation_id>\\s*<decision>(DONT_NOTIFY|NOTIFY)</decision>\\s*<message>'),whole=new RegExp(head.source+'([\\s\\S]*?)</message>\\s*</heartbeat>'),structural=/<\/?(?:external_automation_run|heartbeat|automation_id|current_time_iso|instructions|decision|message)(?:\s|>)/;
+ const decode=value=>value.replace(/&(?:amp|lt|gt|quot|apos|#(?:[0-9]+|x[0-9a-f]+));/gi,entity=>{const named={'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'"};if(named[entity.toLowerCase()])return named[entity.toLowerCase()];const hex=/^&#x/i.test(entity),code=parseInt(entity.slice(hex?3:2,-1),hex?16:10);return code>0&&code<=0x10ffff?String.fromCodePoint(code):entity;});
+ function partial(tail){
+  const prefix='<heartbeat><automation_id>',compact=tail.replace(/\s+/g,'');if(prefix.startsWith(compact))return '';
+  if(!compact.startsWith(prefix))return null;const after=compact.slice(prefix.length),guid=after.slice(0,36),mask='xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx';
+  if(![...guid].every((char,index)=>mask[index]==='-'?char==='-':/[0-9a-f]/.test(char)))return null;if(guid.length<36)return '';
+  const rest=after.slice(36),ends=['</automation_id><decision>NOTIFY</decision><message>','</automation_id><decision>DONT_NOTIFY</decision><message>'];if(ends.some(end=>end.startsWith(rest)))return '';
+  if(!ends.some(end=>rest.startsWith(end)))return null;const match=head.exec(tail);if(!match)return null;let message=tail.slice(match[0].length),closed=message.indexOf('</message>');if(closed>=0)message=message.slice(0,closed);else{const last=message.lastIndexOf('<');if(last>=0&&'</message>'.startsWith(message.slice(last)))message=message.slice(0,last);}return structural.test(message)?null:decode(message);
+ }
+ const opening=/<heartbeat(?:>|$)/g;let result='',cursor=0,match;
+ while((match=opening.exec(text))){const start=match.index;if(start<cursor||protectedRanges.some(([a,b])=>start>=a&&start<b))continue;const tail=text.slice(start),full=whole.exec(tail);if(full&&!structural.test(full[3])){result+=text.slice(cursor,start)+decode(full[3]);cursor=start+full[0].length;opening.lastIndex=cursor;}else if(streaming){const visible=partial(tail);if(visible!==null){result+=text.slice(cursor,start)+visible;cursor=text.length;break;}}}
+ return result+text.slice(cursor);
+}
 function appendInline(parent,value){
- const text=String(value),pattern=/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;let last=0,m;
- while((m=pattern.exec(text))){if(m.index>last)parent.append(document.createTextNode(text.slice(last,m.index)));const token=m[0],code=token[0]==='`',el=node(code?'code':'strong',token.slice(code?1:2,code?-1:-2));parent.append(el);last=m.index+token.length;}
+ const text=String(value),pattern=/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\s)]+\))/g;let last=0,m;
+ while((m=pattern.exec(text))){if(m.index>last)parent.append(document.createTextNode(text.slice(last,m.index)));const token=m[0];
+  if(token[0]==='`')parent.append(node('code',token.slice(1,-1)));
+  else if(token.startsWith('**')){const strong=node('strong');appendInline(strong,token.slice(2,-2));parent.append(strong);}
+  else{const link=/^\[([^\]]+)\]\(([^\s)]+)\)$/.exec(token);let url;try{url=new URL(link[2]);}catch{}if(url&&['http:','https:'].includes(url.protocol)&&!url.username&&!url.password){const anchor=node('a',link[1]);anchor.href=url.href;anchor.target='_blank';anchor.rel='noopener noreferrer';parent.append(anchor);}else parent.append(document.createTextNode(token));}
+  last=m.index+token.length;
+ }
  if(last<text.length)parent.append(document.createTextNode(text.slice(last)));
 }
 function renderMarkdown(value){
@@ -422,7 +450,7 @@ function renderLongMessage(unit,sessionId,scope){
   const message=expanded?fullMessageCache.get(cacheKey):null;
   const rendered={...unit,...message,text_more:false};
   if(unit.kind==='collaborator')for(const key of ['source_thread_id','source_title','message_source','worker_event_kind'])if(Object.hasOwn(unit,key))rendered[key]=unit[key];
-  const article=renderUnit(rendered,sessionId,scope,{collaboratorExpanded:expanded,suppressCollaboratorToggle:true});
+  const article=renderUnit(rendered,sessionId,scope,{collaboratorExpanded:expanded,suppressCollaboratorToggle:true,assistantPartial:!expanded&&unit.kind==='assistant'});
   if(unit.kind==='user'||unit.automation?.kind==='heartbeat'){
    for(const button of article.querySelectorAll(':scope > .more-button'))button.remove();
    for(const body of article.querySelectorAll(':scope > .chat-markdown'))body.classList.toggle('user-clamped',!expanded);
@@ -462,12 +490,12 @@ function renderUnit(unit,sessionId,scope='detail',options={}){
   }
   if(unit.automation&&unit.automation.kind==='heartbeat'){article.classList.add('chat-automation');article.append(node('div','Nhắc lịch','chat-automation-label'));}
   const rawText=String(unit.text||'');
-  const cleanText=unit.kind==='user'?rawText.replace(/^\s*<(codex_internal_context|external_goal_objective)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/i,'').trim():rawText;
+  const cleanText=unit.kind==='user'?rawText.replace(/^\s*<(codex_internal_context|external_goal_objective)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/i,'').trim():unit.kind==='assistant'?assistantDisplayText(rawText,unit.streaming===true||unit.pending===true||options.assistantPartial===true):rawText;
   if(rawText.trim()&&!cleanText||unit.kind==='assistant'&&/^\s*::browser-complete\{[^\r\n]*\}\s*$/.test(rawText)){
    article.style.display='none';
    return article;
   }
-  const {text,count,quote}=unit.kind==='user'?messageAttachments({...unit,text:cleanText}):{text:unit.text,count:0};
+  const {text,count,quote}=unit.kind==='user'?messageAttachments({...unit,text:cleanText}):{text:cleanText,count:0};
   if(quote){const context=node('div',undefined,'chat-question-context');context.append(node('blockquote',quote,'chat-question-quote'));article.append(context);}
   if(unit.kind==='user'&&Array.isArray(unit.question_replies)&&unit.question_replies.length){
    for(const [index,reply]of unit.question_replies.entries()){
