@@ -51,7 +51,7 @@ from pet_actions import PetActions
 from pet_notifications import ActivityLedger
 from external_control import ExternalControl
 from desktop_questions import REPLY_START, desktop_question, visible_question_reply, question_replies
-from desktop_messages import extract_incoming
+from desktop_messages import extract_incoming, extract_worker_event
 from attachments import Attachments
 from permission_hook import PermissionHook, TRANSPORT as HOOK_TRANSPORT
 from human_input import HumanInput, TRANSPORT as HUMAN_TRANSPORT
@@ -374,7 +374,7 @@ class Session:
         ts = stamp(item.get("timestamp"), self.last_event or self.mtime)
         self.last_event = max(self.last_event, ts)
         kind = item.get("type")
-        incoming = extract_incoming(item)
+        incoming = extract_incoming(item) or extract_worker_event(item, self.id)
         if incoming:
             message_id = incoming['message_id']
             if message_id and message_id in self.collaborator_seen:
@@ -384,7 +384,9 @@ class Session:
                 if len(self.collaborator_seen) > 256:
                     self.collaborator_seen.pop(next(iter(self.collaborator_seen)))
             self.entry('collaborator', incoming['text'], ts,
-                       source_thread_id=incoming['source_thread_id'], message_id=message_id)
+                       **{key: incoming[key] for key in ('source_thread_id', 'message_id',
+                           'message_source', 'worker_event_id', 'worker_event_kind',
+                           'worker_registration_id', 'worker_payload_hash') if key in incoming})
             return
         if self.originator.casefold().startswith('codex desktop') and not self.parent_id and self.source != 'subagent':
             self.observe_desktop_questions(kind, p)
@@ -831,7 +833,8 @@ class SessionCache:
                 except (OSError, ValueError, KeyError, TypeError):
                     pass
             session.timeline = deque(data["timeline"], maxlen=MAX_ENTRIES)
-            if data.get('incoming_messages_metadata') is not True and session.entries_seen:
+            if (data.get('incoming_messages_metadata') is not True
+                    or data.get('worker_event_metadata') is not True) and session.entries_seen:
                 # Existing offsets already index the authoritative output once.
                 # Re-project only the bounded tail; older incoming messages are
                 # recognized lazily when their original indexed lines are read.
@@ -909,7 +912,8 @@ class SessionCache:
                                 entry["cached_wait_seconds"] = numeric(entry.get("cached_wait_seconds"))
                     entry.update(text="", lazy=True)
                 timeline.append(entry)
-            data = {"version": self.VERSION, "question_reply_metadata": True, "lazy_message_metadata": True, "incoming_messages_metadata": True, "path": str(session.path.resolve()),
+            data = {"version": self.VERSION, "question_reply_metadata": True, "lazy_message_metadata": True,
+                    "incoming_messages_metadata": True, "worker_event_metadata": True, "path": str(session.path.resolve()),
                     "identity": list(session.identity), "offset": session.offset,
                     "source_size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "mtime": session.mtime,
                     "fingerprint": self.fingerprint(session.path, session.offset),
@@ -1281,6 +1285,8 @@ class Monitor:
         self.files = {}
         self.selected_agent_paths = OrderedDict()
         self.selected_agent_lock = threading.Lock()
+        self.source_title_cache = OrderedDict()
+        self.source_title_lock = threading.Lock()
         self.session_cache = SessionCache()
         self.snapshot = LogSnapshot()
         self.requests = []
@@ -1657,7 +1663,56 @@ class Monitor:
         # full_call re-reads the original indexed lines when the user expands it.
         return {**{key: value for key, value in entry.items() if key != 'text'}, 'lazy': True}
 
-    def rendered_units(self, session, limit=None, now=None, include_live=True, full=False, compact=False, raw_limit=None):
+    def enrich_source_titles(self, entries):
+        """Resolve transport chat names in one indexed batch, never author identity.
+
+        Presentation-only metadata is refreshed independently from transcript and
+        feed checkpoints, so renames do not require rereading a large rollout.
+        """
+        identifiers = {entry.get('source_thread_id') for entry in entries
+                       if entry.get('kind') == 'collaborator' and entry.get('message_source') != 'cockdex_worker'
+                       and isinstance(entry.get('source_thread_id'), str)
+                       and ID_PATTERN.fullmatch(entry['source_thread_id'])}
+        if not identifiers:
+            return entries
+        if not hasattr(self, 'source_title_lock'):
+            self.source_title_lock, self.source_title_cache = threading.Lock(), OrderedDict()
+        now = time.monotonic()
+        root = SESSION_ROOT.parent
+        with self.source_title_lock:
+            titles = {identifier: self.source_title_cache.get((str(root), identifier), (now, identifier[:8]))[1]
+                      for identifier in identifiers}
+            missing = sorted(identifier for identifier in identifiers
+                             if (str(root), identifier) not in self.source_title_cache
+                             or now - self.source_title_cache[(str(root), identifier)][0] >= 3)
+            if missing:
+                # The catalog uses exact IDs and bounded SQL IN batches. A
+                # negative lookup is cached too; there is no per-message query.
+                names = desktop_catalog(root, tuple(missing), int(time.time() // 3))
+                known = {session.id: session for session in self.files.copy().values() if session.id in identifiers}
+                for identifier in missing:
+                    title = names.get(identifier, {}).get('name')
+                    if not title:
+                        session = known.get(identifier)
+                        if session is not None and getattr(session, 'originator', ''):
+                            try:
+                                if session.path.is_file():
+                                    title = session.title
+                            except (OSError, AttributeError):
+                                pass
+                    title = safe_text(title, 400).strip() if isinstance(title, str) else ''
+                    titles[identifier] = title or identifier[:8]
+                    key = (str(root), identifier)
+                    self.source_title_cache[key] = (now, titles[identifier])
+                    self.source_title_cache.move_to_end(key)
+                while len(self.source_title_cache) > 4096:
+                    self.source_title_cache.popitem(last=False)
+        return [{**entry, 'source_title': titles[entry['source_thread_id']]}
+                if entry.get('kind') == 'collaborator' and entry.get('message_source') != 'cockdex_worker'
+                and isinstance(entry.get('source_thread_id'), str)
+                and entry.get('source_thread_id') in titles else entry for entry in entries]
+
+    def rendered_units(self, session, limit=None, now=None, include_live=True, full=False, compact=False, raw_limit=None, enrich_sources=True):
         """One public transcript model for both card and detail components."""
         if not session:
             return []
@@ -1721,7 +1776,9 @@ class Monitor:
                 continue
             unit = {key: entry[key] for key in ("kind", "text", "timestamp", "sequence")}
             if kind == 'collaborator':
-                unit.update({key: entry[key] for key in ('source_thread_id', 'message_id') if key in entry})
+                unit.update({key: entry[key] for key in ('source_thread_id', 'message_id',
+                    'message_source', 'worker_event_id', 'worker_event_kind',
+                    'worker_registration_id', 'worker_payload_hash') if key in entry})
             if entry.get('text_more'):
                 unit.update(text_more=True, history_version=session.history_version)
             if entry.get('image_count'):
@@ -1747,7 +1804,7 @@ class Monitor:
             units.append({"kind": "live", "mode": "idle" if status == "idle" else "tool" if pending else "thinking",
                           "timestamp": now, "since": pending["timestamp"] if pending else live["drafting_since"],
                           "pending_call": pending, "pending_count": len(live["pending_calls"])})
-        return units
+        return self.enrich_source_titles(units) if enrich_sources else units
 
     def feed(self, session, limit=1, live=False):
         if session and getattr(session, "feed_cache", None) and limit in session.feed_cache:
@@ -1761,7 +1818,7 @@ class Monitor:
                                   "timestamp": time.time(), "since": pending["timestamp"] if pending else current["drafting_since"],
                                   "pending_call": pending, "pending_count": len(current["pending_calls"])})
             return units
-        units = self.rendered_units(session, limit, include_live=live, compact=True)
+        units = self.rendered_units(session, limit, include_live=live, compact=True, enrich_sources=False)
         for unit in units:
             if "text" in unit:
                 if unit['kind'] in {'user', 'assistant', 'collaborator'} and len(unit['text']) > (1800 if live else 240):
@@ -1809,6 +1866,12 @@ class Monitor:
                 result[-1]['image_count'] = entry['image_count']
             if entry.get('question_replies'):
                 result[-1]['question_replies'] = entry['question_replies']
+            if entry['kind'] == 'collaborator':
+                result[-1].update({key: entry[key] for key in ('source_thread_id', 'message_id', 'message_source',
+                    'source_title', 'worker_event_id', 'worker_event_kind', 'worker_registration_id', 'worker_payload_hash') if key in entry})
+                source = entry.get('source_thread_id')
+                if entry.get('message_source') != 'cockdex_worker' and isinstance(source, str) and ID_PATTERN.fullmatch(source):
+                    result[-1].setdefault('source_title', source[:8])
             if len(result) == 2:
                 break
         return list(reversed(result))
@@ -1829,7 +1892,7 @@ class Monitor:
                 (stat.st_size == session.offset and stat.st_mtime != session.mtime)):
             return {"reset": True, "entries": [], "before": 0, "end": 0}
         replay, start, end = session.history(before)
-        return {"entries": [self.history_entry(e, session.history_version) for e in replay.timeline if e["sequence"] > start],
+        return {"entries": self.enrich_source_titles([self.history_entry(e, session.history_version) for e in replay.timeline if e["sequence"] > start]),
                 "before": start, "end": end, "has_older": start > 0,
                 "entries_seen": session.entries_seen, "tool_count": session.tool_count,
                 "history_version": session.history_version}
@@ -1871,9 +1934,11 @@ class Monitor:
         if ordinal >= len(entries) or entries[ordinal]['kind'] not in {'user', 'assistant', 'collaborator'}:
             return None
         entry = entries[ordinal]
-        message = {key: entry[key] for key in ('kind', 'text', 'image_count', 'question_replies') if key in entry}
+        message = {key: entry[key] for key in ('kind', 'text', 'image_count', 'question_replies',
+            'source_thread_id', 'message_id', 'message_source', 'worker_event_id',
+            'worker_event_kind', 'worker_registration_id', 'worker_payload_hash') if key in entry}
         message.update(sequence=entry_number, history_version=session.history_version)
-        return {'message': message}
+        return {'message': self.enrich_source_titles([message])[0]}
 
     def chat_image(self, session_id, entry_number, image_number):
         self.ensure_selected_session(session_id)
@@ -2048,6 +2113,18 @@ class Monitor:
                         session.preview_cache = self.conversation_preview(session)
                     item['conversation_preview'] = session.preview_cache if session else []
                 item["feed_units"] = count
+            if not feeds_none:
+                # Resolve every visible source once for the response, then
+                # project into fresh rows instead of mutating shared caches.
+                combined = [entry for item in result['sessions']
+                            for field in ('timeline', 'conversation_preview') for entry in item.get(field, [])]
+                enriched = iter(self.enrich_source_titles(combined))
+                for item in result['sessions']:
+                    for field in ('timeline', 'conversation_preview'):
+                        previous = item.get(field, [])
+                        current = [next(enriched) for _ in previous]
+                        if any(old is not new for old, new in zip(previous, current)):
+                            item[field] = current
             return result
 
     def detail(self, session_id, window, offset=0, limit=100, requests_only=False, full_call=None, recent=MAX_ENTRIES, entries_only=False):
@@ -2077,7 +2154,7 @@ class Monitor:
                     "accounts": sorted({r["account"] for r in rows}), "account_keys": sorted({r["account_key"] for r in rows}), **counters(rows)}
             return {"session": item, "timeline": [], "entries_seen": 0, "skipped_lines": 0, **page}
         tail = list(session.timeline)[-max(1, min(MAX_ENTRIES, recent)):]
-        units = self.rendered_units(session, now=now, raw_limit=len(tail) or 1)
+        units = self.rendered_units(session, now=now, raw_limit=len(tail) or 1, enrich_sources=False)
         if entries_only:
             # The client reconstructs groups from the exact raw tail already;
             # sending both copies doubles text and every collapsed call record.
@@ -2090,13 +2167,16 @@ class Monitor:
         if is_desktop_session(session) and not is_subagent_session(session):
             names = desktop_catalog(SESSION_ROOT.parent, (session.id,), int(now // 3))
             use_desktop_name(item, names.get(session.id, {}))
+        history_entries = [self.history_entry(e, session.history_version) for e in tail]
+        enriched = self.enrich_source_titles(units + history_entries)
+        units, history_entries = enriched[:len(units)], enriched[len(units):]
         return {"session": item,
                 "timeline": units, "raw_count": len(tail),
                 # Delivery reconciliation must not lose a user echo when many
                 # tool records push it beyond the small visible recent page.
                 "user_messages": [{k: e[k] for k in ('kind', 'sequence', 'image_count', 'text_digest', 'request_digest', 'attachment_names') if k in e}
                                   if e.get('text_digest') else self.history_entry(e, session.history_version) for e in session.user_messages],
-                "history_entries": [self.history_entry(e, session.history_version) for e in tail], "history_before": session.entries_seen - len(tail),
+                "history_entries": history_entries, "history_before": session.entries_seen - len(tail),
                 "history_version": session.history_version, "tool_count": session.tool_count,
                 "parsed_bytes": session.offset,
                 "entries_seen": session.entries_seen, "skipped_lines": session.skipped, **page}
@@ -2993,7 +3073,9 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(url.query, max_num_fields=1)
                 if set(query) - {'force'} or query.get('force', ['0'])[0] not in {'0', '1'}:
                     raise ValueError('Invalid update query')
-                self.json(200, client_update_status(UPDATES.status(force=query.get('force', ['0'])[0] == '1'), self.headers.get('User-Agent', '')))
+                self.json(200, client_update_status(
+                    UPDATES.status(force=query.get('force', ['0'])[0] == '1'),
+                    self.headers.get('User-Agent', '')))
             except ControlError as exc:
                 self.json(exc.status, {'error': str(exc)})
             except ValueError:

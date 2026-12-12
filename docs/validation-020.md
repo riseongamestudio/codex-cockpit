@@ -169,3 +169,23 @@ measurements are indexed in `older-request-audit-2026-12-12.md`.
 - Older native receipt, paste, quote, grouping, history and completion evidence
   is indexed in `validation-019-native.md` and the request audit. Do not relabel
   those older observations as retests of this build.
+
+## Published update and legacy-page compatibility
+
+Release v0.1.20 is public, with source c2f5c08, signed APK, Windows ZIP and checksums.
+GitHub asset digests and a public APK download match local artifacts
+(work/release020/published.json).
+
+After release, the human still saw “latest”. Old loaded JS trusted the PC's
+available flag. The installed PC compatibility fix now projects availability
+for each native Android UA, without reloading those old pages or changing
+access controls. Both old UA names return016->020 available=true; PC020 remains
+false. Frozen smoke and updater tests pass. Source ce7c879 is on main; existing
+release assets were not replaced. Evidence: work/update-compat/runtime.json.
+The user subsequently confirmed installation succeeded. No direct OPPO version,
+pairing or push readback has been performed after that confirmation.
+
+An actual Windows WebView with016 UA showed020 and the public GitHub APK URL.
+Actual020 Android emulator correctly reported latest. These are separate
+measurements. The installed Agent parent route, old child history, Back and
+original incoming Planka message were verified without sending agent input.

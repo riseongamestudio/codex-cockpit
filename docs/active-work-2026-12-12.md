@@ -9,44 +9,44 @@ Historical018/019 snapshots are not pending restart instructions.
 
 ## Latest direct user steering (ongoing)
 
-- Real phone is Android0.1.16 (human read from Settings). New PC UI shows image/file
-  controls but016 lacks native file chooser. Actual020 emulator taps both pickers
-  pass. User also reports Check Updates falsely says latest: it reused PC's
-  version comparison; live release cache was0.1.5/currentPC0.1.20/availablefalse.
-- New updater code compares actual native UA version and includes a bundled
-  official signed APK. New release APK0.1.20/code21 SHA256
-  ae8c4de7e86b5452f7aa943061d3040bbfa6f3224e5438294fc0fa1e59600431,
-  cert7da537…2a5. `scripts/stage-android-update.py` verifies signer/package/release
-  manifest and bundles fixed files under ROOT/android. Public read-only
-  /api/android-update and /download/Cockdex-android.apk expose only app binary.
-  Already installed first updater build and verified binary bytes/hash; subsequent
-  fix for cross-site app-to-browser downloads is SOURCE ONLY until next build.
-  Private APIs keep their cross-site guard. Latest native adds Attachments/1 UA
-  and truthful chooser errors/callbacks; installed debug5558, not OPPO.
-- Legacy016 update UI runtime on emulator (UA simulation, actualAPK020) offers020
-  and opens browser. Emulator lacks Tailscale DNS; injected own127alias/ADBreverse
-  then exposed public-route403. Root fixed exact public routes to request_origin
-  only; focusedHTTPtests pass. Await fresh build/install and device retry.
-  Agent pairing_route_review handles own5558; no real phoneADB connection.
-- USER: needs per-chat agent list and ability to enter/operate agent threads.
-  AgentThreads backend + /api/control/agents and shell Agent panel source exist,
-  focusedtests pass. Current child old-date loading/native metadata classification
-  being implemented by native_approval_audit. sender_collaboration_review adds
-  capability-gated native interrupt (new staged helper only; old019 unsupported).
-  Keep children out of ordinary session cards; actual navigation/actions proof
-  not yet claimed. Root owns Session incoming parser/index.html.
-- USER: cannot see incoming cross-chat messages. Root integrated exact host
-  incoming extractor into Session as kind=collaborator (generic label, transport
-  source only), dedups real fco mirror IDs, keeps distinct equal messages, bounded
-  warm-cache tail migration without full cache/index invalidation, full lazy
-  expansion and renderer. `verify_incoming_history.py`, detailUI, overview and full
-  message suites pass. SOURCE ONLY until next build. Needs actual original message
-  runtime proof; latest Planka incoming about Dropbox is a real candidate.
-- Planka requested concrete Dropbox status. Root verified exact chat and replied
-  truthfully: upload not fixed/no verified recovery yet, native URL verifier still
-  blocks observation. Promised own safe upload-control probe before any new
-  recovery instruction; do not alter verifier/close Planka forms. This remains a
-  follow-up after immediate Cockdex update/agents/messages bugs.
+- Cockdex 0.1.20 is published at https://github.com/riseongamestudio/Cockdex/releases/tag/v0.1.20.
+  Source commit: c2f5c08. Signed Android APK/code21 SHA256:
+  ae8c4de7e86b5452f7aa943061d3040bbfa6f3224e5438294fc0fa1e59600431.
+  Windows ZIP SHA256:
+  e9edf5cee4a944382e15a0a9bf77cb5b80a70110c0c3e9529c46b10fa67c49cd.
+  Public APK download matched. GitHub is primary; the PC APK is a fallback.
+- The human clarified there was no instruction against committing. Do not
+  repeat that inferred restriction or ask release approval again for this work.
+- After release, OPPO's old loaded page still reported latest because it trusted
+  the PC's availability flag. The installed PC fix projects current/available
+  from the native Android UA, including both old brand names. Actual API:
+  0.1.16 -> 0.1.20 available=true; PC0.1.20 available=false. No Codex restart.
+  Source fix ce7c879 is on main; published020 assets remain immutable.
+  Evidence: work/update-compat/runtime.json. The user then confirmed:
+  “ok cài được bản mới rồi”. Installation success is human-confirmed; no direct
+  OPPO version readback, pairing or FCM retest was performed afterward.
+- Actual emulator taps open both Android file pickers. Actual Windows WebView
+  with a simulated016 UA offers the public020 GitHub APK. These are not OPPO
+  measurements: work/release020-legacy016-update-runtime.json.
+- The installed Agent panel showed12 native children. An old child with1807
+  entries loads; Back returns to root; normal cards exclude children. Native v2
+  rejects direct input. The explicit text-only parent route says “Gửi qua chat
+  cha”; its receipt confirms only parent admission. No direct child Stop or
+  attachments. work/release020-installed-agent-runtime.json. A real send through
+  the new parent route has not been verified.
+- Incoming messages are installed and visible on the original Planka message.
+  The label is generic transport context; it does not guess Claude/human identity.
+  Fish Sort's orphan running state was fixed; later genuine work may run again.
+- Planka's Dropbox task was unblocked by the human uploading its icons. The
+  Production request is submitted and awaiting review; its task tab is closed.
+  The Browser Use filechooser bug itself is not proven fixed. No further upload
+  probe is needed to unblock that completed workflow.
+- Main authorized an opt-in CLI worker gateway for existing Desktop recipients.
+  WAL/CLI/Relay, fixed identities, immutable UUIDs and uncertain recovery exist.
+  Review fixed receipts, oversized replies and cache migration. Bounded history
+  remains under review. Real engine2770 with localhost synthetic SSE proves
+  idle start, active queue and persistence, not live Main delivery. Main and
+  Fish Sort must checkpoint before a future Desktop restart; current019 remains.
 
 ## Current runtime
 
@@ -144,7 +144,7 @@ Historical018/019 snapshots are not pending restart instructions.
   may omit turnId or set null. Source fixed narrowly for elicitation, exact native
   request/thread/instance identity retained; ordinary questions still require a
   turn. New frozen helper020 rebuilt/probed/staged, not active. New SHA256
-  85bb36546f6b23813b588a7f47a12f958b6ed67565e783fc4629c28357c731b4.
+  cf07186f75d6489b584756165ca7cd15edc5f429e441b510513088396b1526e9.
   Native provided defaults and four typed formats are handled without string
   normalization. Explicit custom modes now use offline JSON Schema validation
   and structured nested/array/nullable controls. Generic URL consent has a
@@ -207,15 +207,42 @@ Historical018/019 snapshots are not pending restart instructions.
 - Planka's Dropbox submission is complete after the human uploaded both icons;
   its form is awaiting review and task tab is closed. This does not establish a
   Browser Use filechooser fix; no further upload probe is needed for that task.
-- GitHub Releases is the primary update source requested by the human. Latest
-  published tag was v0.1.5; OPPO remains0.1.16. The020 signed APK and full Windows
-  build passed; source/artifacts are being prepared for a reviewable release.
-  Do not describe internal installs as a GitHub publication or OPPO update.
+- GitHub Releases is primary. v0.1.20 is public; the human subsequently confirmed
+  installation succeeded after the legacy-page API fix. No physical OPPO
+  post-update version, pairing or push readback was performed.
 - Agent v2 input is blocked by the native owner. New explicit parent route sends
   text to the verified nearest non-agent Desktop ancestor; its receipt confirms
   parent admission only. No direct child injection/Stop/attachments on that route.
-- Main authorized a separate worker-event gateway candidate. Public turn/start
-  toolOutput with input:[] exists in bundled2770. WAL, Relay and CLI modules are
-  being implemented opt-in; active delivery and idle wake are not yet verified.
-  Never borrow contextThreadId or overwrite loaded019 for this candidate.
-- No commit/push/release performed yet. Preserve user and other agents' work.
+- Main's worker-event gateway candidate passed cross-review and isolated2770
+  idle/active queue, persistence, WAL and failure-class tests. Frozen candidate:
+  LocalAppData/Programs/Cockdex/desktop-relay/worker-candidate-20261212/.
+  Helper SHA256: 89f6000dbb18b5529afd045a499455831775df666b1d062250888980e58ca46f.
+  Frozen capabilities passed with explicit host metadata-only readiness checks;
+  no thread, turn or model was invoked. A fresh empty home correctly failed the
+  sandbox-readiness gate; no production gate was bypassed. Live019, active plan,
+  runtime status and CODEX_CLI_PATH remain unchanged. Main received exact paths,
+  hashes and activation/rollback plan; wait for Main and Fish Sort checkpoints.
+  Existing Main active delivery and idle wake remain unmeasured.
+- Release020 and the compatibility fix are committed/pushed. Candidate worker
+  source remains under verification. Preserve user and other agents' work.
+
+## New incoming-message presentation request
+
+Implemented and installed: actual named source chat, exact UUID link and a
+three-line incoming preview with an accessible expand/collapse control. Backend
+batch title lookup/cache refreshes names without rescanning rollouts; worker
+reports retain explicit worker identity. Tests and independent review pass.
+Actual narrow Windows WebView shows original “Qua chat Main”,76.5px collapsed
+and446.25px expanded, exact Main navigation and Back. Evidence:
+work/named-incoming-runtime.json. Actual5558 native tap expands950chars from
+76.5px to525px without horizontal overflow, but its native screenshot stalled;
+DOM/input proof is not a visual PASS. Separate emulator recovery is in progress.
+No message or permission was submitted. The source ID remains transport metadata,
+not proof of a human/Claude author. No Codex restart or APK update was required.
+
+## Restart coordination checkpoint
+
+Fish Sort sent SAFE RESTART CHECKPOINT (APK/save restored, real Home, no owned
+Unity/build/collector, Redmi reservation released). Main explicitly remains NOT
+READY while its Localization batch and new Unity research are active. Do not
+activate candidate or restart until separate MAIN_READY. Loaded019/config intact.

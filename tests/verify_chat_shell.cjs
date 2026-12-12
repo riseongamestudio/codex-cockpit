@@ -396,6 +396,8 @@ async function navigationTransitions(){
    assert.equal(w.history.length,initialLength+1,'popstate does not create a new route');
    await move(w,'forward');assert(overview.hidden);assert.equal(w.T.getSelected(),ids.a);
    const chatKey=w.history.state.cockdexNav.key;
+   const forwarded=w.renderUnit({kind:'collaborator',text:'Incoming coordination',source_thread_id:ids.b,source_title:'Source chat',message_id:'source-link',sequence:7,history_version:'v1'},ids.a,'detail');d.body.append(forwarded);forwarded.querySelector('.chat-collaborator-link').click();await navigationIdle(w);
+   assert.equal(w.T.getSelected(),ids.b,'incoming source link opens the exact transport chat even outside current filters');await move(w,'back');assert.equal(w.T.getSelected(),ids.a);assert.equal(w.history.state.cockdexNav.key,chatKey,'source-chat navigation preserves Back to the receiving conversation');forwarded.remove();
    d.getElementById('shell-settings').click();assert(d.getElementById('shell-settings-dialog').open);
    await move(w,'back');assert(!d.getElementById('shell-settings-dialog').open);assert.equal(w.history.state.cockdexNav.key,chatKey);assert(overview.hidden);
    await move(w,'forward');assert(d.getElementById('shell-settings-dialog').open,'forward reopens exactly its own settings layer');

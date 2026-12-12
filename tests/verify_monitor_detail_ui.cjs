@@ -89,7 +89,7 @@ async function run(){
   assert.deepEqual(Array.from(units[0].items,u=>u.kind),['activity','reasoning','activity']);
   const rendered=w.DetailHistory.renderUnits(units,ids[1]);
   const incoming=w.DetailHistory.renderUnits([{kind:'collaborator',text:'Incoming **message** <script>alert(1)</script>',source_thread_id:ids[0],sequence:30,timestamp:3}],ids[1]);
-  assert.equal(incoming.querySelector('.chat-collaborator-source').textContent,'Tin nhận từ chat khác');
+  assert.equal(incoming.querySelector('.chat-collaborator-source').textContent,'Qua chat '+ids[0].slice(0,8));
   assert(incoming.querySelector('.chat-message.collaborator .chat-markdown').textContent.includes('Incoming message'));
   assert(!incoming.querySelector('script'),'incoming text never becomes executable HTML');
   assert(!incoming.textContent.includes('Fish Sort'),'transport context is not a claimed author identity');

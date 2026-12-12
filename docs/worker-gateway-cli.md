@@ -1,0 +1,216 @@
+# CLI worker-event gateway candidate
+
+This is an opt-in Cockdex source candidate, not a deployed callback service.
+It does not start or restart Codex Desktop, create a Desktop chat, or grant a
+standalone CLI worker a `codex_app` identity. The current loaded Relay019 cannot
+use it. Cockdex020 release packaging must not imply this candidate is active.
+
+The prerequisite is a reviewed Desktop-owned Relay advertising all of:
+
+```json
+{"alive":true,"worker_events":true,"worker_events_protocol":1,"worker_tool_output":true,"epoch":"<owner>"}
+```
+
+The native transport is the public App Server `turn/start`, with `input:[]` and
+a `toolOutput` named `cockdex.worker_event`. There are no model, approval,
+sandbox, prompt, human-message, or recipient-context overrides. Generated
+bundled2770 schemas include this protocol field. Actual delivery and idle wake
+must be measured against the real owner before this capability is released.
+
+## Supervisor setup
+
+Commands below are from the Cockdex checkout and use its Python3.11 build
+environment. Source install layout is the only implemented distribution for
+this candidate; no bundled standalone EXE/MCP tool has been published.
+
+Start the gateway explicitly in a supervisor terminal:
+
+```powershell
+.build-env\Scripts\python.exe scripts\cockdex-worker.py serve
+```
+
+It uses the existing reviewed Cockdex Relay registry through `RelayAdapter`.
+It never discovers arbitrary pipes or copies another chat's caller context.
+Its private SQLite WAL, public loopback descriptor, and supervisor credential
+are under `~/.cockdex/worker-events/`. The listener binds only `127.0.0.1` at an
+ephemeral port. It has a single lifecycle lock, so a second gateway cannot
+recover a still-running dispatcher's events as though it had crashed.
+
+An authorized supervisor starts `codex exec --json` and captures its actual
+`{"type":"thread.started","thread_id":"..."}` event into a small JSON file.
+Use the matching actual rollout file under the configured Codex `sessions/`
+or `archived_sessions/` directory. The installed CLI inspected during design
+was0.160.0. This candidate checks exact session UUID, `source:"exec"`, and
+`originator:"codex_exec"`; it fails closed if a future CLI changes this shape.
+The JSON event must come from the supervisor's real launched process. Do not
+write a fake event, use Main's UUID, or accept a worker-submitted arbitrary
+identity. The CLI includes a supervisor `capture` command that extracts this
+event from the actual saved JSONL, matches its exact local rollout header,
+and writes the evidence files without handcrafting JSON. For a simple
+after-completion report, from a private `C:\Work\AppWorker` directory:
+
+```powershell
+$workerPrompt = Get-Content -LiteralPath C:\Work\AppWorker\prompt.txt -Raw
+$workerStdout = & codex exec --json --output-last-message C:\Work\AppWorker\result.txt $workerPrompt
+$workerExit = $LASTEXITCODE
+[IO.File]::WriteAllLines('C:\Work\AppWorker\exec.jsonl', [string[]]$workerStdout, [Text.UTF8Encoding]::new($false))
+.build-env\Scripts\python.exe scripts\cockdex-worker.py capture `
+  --exec-jsonl C:\Work\AppWorker\exec.jsonl `
+  --thread-started-file C:\Work\AppWorker\started.json `
+  --evidence-file C:\Work\AppWorker\evidence.json
+$workerEvidence = Get-Content -LiteralPath C:\Work\AppWorker\evidence.json -Raw | ConvertFrom-Json
+```
+
+Keep `$workerExit` before any later command changes `$LASTEXITCODE`; choose
+`completed`, `blocked`, or `failed` from the actual worker outcome. Do not send
+the entire stdout log as a report: it may contain tool data. `capture` accepts
+exactly one `thread.started`, checks the real `codex_exec` rollout, and refuses
+conflicting/ambiguous evidence. The pipeline pattern and parser are tested with
+synthetic executor output; this candidate has not launched a real worker or
+measured Main wake. The normal installed `codex exec` help confirms the command
+flags, but this is not a claim that the complete pilot has already passed.
+
+Enroll that worker into one exact existing, loaded, non-agent Desktop chat:
+
+```powershell
+.build-env\Scripts\python.exe scripts\cockdex-worker.py register `
+  --thread-started-file C:\Work\worker-started.json `
+  --worker-rollout-file C:\Users\NGDtuanh\.codex\sessions\<actual-rollout>.jsonl `
+  --main-thread-id 01a2687c-d9ac-7ce0-bfd0-59f0cdeb7548 `
+  --name AppWorker `
+  --credentials C:\Work\AppWorker.credentials.json
+```
+
+For the capture example, pass `$workerEvidence.thread_started_file` and
+`$workerEvidence.worker_rollout_file` to the corresponding registration options.
+Then run `prepare` using the actual final result file and `send` below. This
+small supervisor sequence is not a scheduler; it neither resumes Main nor
+changes a worker's execution authority.
+
+This is a privileged supervisor operation. It checks local executor evidence
+and a read-only native target preflight before registration. The target is
+approved here, not selected in event payloads. `--codex-home` and `--state-dir`
+are explicit supervisor options before the command if a separate profile is
+needed. The server's evidence root and supervisor's root must agree.
+
+The command durably writes a private registration plan, including a stable
+registration UUID and opaque secret, before its HTTP operation. Re-running
+the same command with the same credential file returns the same registration.
+Changing source, target, name, registration UUID, or credential is a conflict.
+The SQLite database stores only a credential hash. Do not print, commit, or
+send the credential/supervisor files as event content.
+
+The trust boundary is the current OS user and privileged supervisor. These
+checks are not cryptographic process attestation or isolation from malicious
+software already running as that same user. Mode0600 is requested for private
+files; Windows uses the user's inherited directory ACL. Place credential
+files only in a private per-user directory.
+
+## Worker invocation
+
+The worker receives only its scoped credential file. It cannot register
+workers, change the source or recipient, or approve new work. Prepare an event
+file once, before any send, using the actual worker result:
+
+```powershell
+.build-env\Scripts\python.exe scripts\cockdex-worker.py prepare `
+  --kind completed --text-file C:\Work\AppWorker.result.txt `
+  --event-file C:\Work\AppWorker.completed.event.json
+
+.build-env\Scripts\python.exe scripts\cockdex-worker.py send `
+  --credentials C:\Work\AppWorker.credentials.json `
+  --event-file C:\Work\AppWorker.completed.event.json
+```
+
+Kinds are `completed`, `blocked`, and `failed`. `prepare` persists a new UUID
+and exact event content, flushes it before returning, and refuses to overwrite
+an existing file. An optional `--event-id` accepts a caller's existing stable
+UUID. `send` sends that exact file, and writes a durable receipt next to it as
+`<event-file>.receipt.json`. Arguments and stdout never contain bearer secrets;
+stdout receipts do not contain worker result text.
+
+Query the same event, or retry that exact prepared file after a lost response:
+
+```powershell
+.build-env\Scripts\python.exe scripts\cockdex-worker.py receipt `
+  --credentials C:\Work\AppWorker.credentials.json `
+  --event-file C:\Work\AppWorker.completed.event.json
+```
+
+Do not generate a replacement UUID after a timeout. Same UUID plus changed
+content or registration is rejected. The same unchanged UUID returns its
+durable receipt, without resending an already attempted native event.
+
+The privileged supervisor can revoke a registration:
+
+```powershell
+.build-env\Scripts\python.exe scripts\cockdex-worker.py revoke `
+  --registration-id <exact-registration-UUID>
+```
+
+Revocation prevents new events and dispatch of queued events. It cannot recall
+an event already written to the native owner.
+
+## Receipts and recovery
+
+The receipt's `state` is one of:
+
+| State | Meaning |
+|---|---|
+| `queued` | Committed to WAL, no native attempt; waits for reviewed capability/transport. |
+| `submitted` | Attempt committed before native write; another in-flight caller may observe this. |
+| `accepted` | Native owner acknowledged the bound tool-output request, or exact authoritative history reconciled it. |
+| `error` | Explicitly classified definite rejection; no automatic replacement event. |
+| `uncertain` | Native attempt may have applied; never blindly replayed. |
+
+The gateway drains only never-attempted queued events. Restart converts
+`submitted` to `uncertain`, while preserving accepted and uncertain receipts.
+Client-to-gateway response loss returns `gateway_response_uncertain`; retrying
+the exact event first resolves the gateway's durable receipt. A native
+acknowledgment lost after an actual write remains `uncertain`. An authorized
+supervisor may reconcile it only against the exact immutable event envelope
+read from that Main's authoritative native history:
+
+```powershell
+.build-env\Scripts\python.exe scripts\cockdex-worker.py reconcile `
+  --event-file C:\Work\AppWorker.completed.event.json
+```
+
+`reconcile` uses the private supervisor descriptor, not a worker credential.
+Its HTTP body contains only the event UUID. The gateway resolves the exact
+stored worker, Main, hash, and envelope, then reads bounded authoritative
+native history from the current verified owner. It first reads metadata with
+`includeTurns:false`, then at most four `thread/items/list` pages of100 items
+under a six-second read budget; it never requests the entire conversation.
+A matching standalone
+`cockdex.worker_event` output changes `uncertain` to `accepted`. An absent,
+partial, wrong, oversized, or failed read leaves the receipt uncertain. It
+never claims an event, sends input, starts a turn, or re-dispatches. Submitted
+events still in flight are left unchanged to avoid racing their dispatcher.
+No absent partial-history page licenses a resend.
+
+`accepted` is handoff, not proof that Main finished processing, ran a tool, or
+woke after being idle. Worker output remains collaborator context. Existing
+human authorization and mandatory approval gates still apply. An active turn
+and a completed/idle Main require separate real measurements before those
+behaviors can be reported as verified.
+
+## Narrow verification evidence
+
+`tests/verify_worker_gateway.py` uses the actual HTTP server, CLI functions, and
+SQLite WAL with a synthetic native transport. It covers verified registration,
+stable registration retry, worker/admin credential separation, immutable
+source/target binding, concurrent duplicate UUIDs, credential failures,
+cross-site rejection, lost native acknowledgment, wrong receipt identity,
+old-helper guards, restart recovery, and CLI prepare/send/receipt persistence.
+An integration case also uses the actual authenticated Relay HTTP/adapter and
+native correlation code with synthetic JSON-RPC replies, including definite
+native rejection. It verifies that the two actual adapter contracts agree.
+Admin-only reconciliation tests cover wrong binding/output, absent evidence,
+read failure, prepared-file CLI recovery, and the actual native item wrapper
+returned through Relay HTTP. They assert that recovery adds only read calls.
+
+This evidence proves the local gateway boundary and its failure handling. It
+does not prove current Main delivery, a real model turn, queued busy-owner
+behavior, Desktop notification rendering, or idle-after-final wake. No user
+chat, active job, app configuration, or running Relay was changed by the test.

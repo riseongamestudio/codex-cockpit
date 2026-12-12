@@ -255,7 +255,7 @@ def validate_url_elicitation(params):
 
 class Relay:
     """One child's transport; mirrored requests live only in bounded RAM."""
-    def __init__(self, write_child, epoch=None):
+    def __init__(self, write_child, epoch=None, *, worker_events=False):
         self.write_child = write_child
         self.epoch = epoch or str(uuid.uuid4())
         self.lock = threading.RLock()
@@ -269,6 +269,10 @@ class Relay:
         self.message_operations = {}
         self.interrupt_operations = {}
         self.suppressing_private_frame = False
+        self.worker_event_relay = None
+        if worker_events is True:
+            from worker_relay import WorkerRelay
+            self.worker_event_relay = WorkerRelay(self, RelayError)
 
     def suppress_internal_chunk(self, raw, parse):
         """Suppress even oversized private replies without buffering their body."""
@@ -286,7 +290,8 @@ class Relay:
                 waiter = self.internal_calls.get(rpc_id)
                 if waiter is not None:
                     if not waiter.get('expired'):
-                        waiter['value'] = {'error': {'message': 'Native reply exceeds the safe size limit'}}
+                        waiter['value'] = {'error': {'message': 'Native reply exceeds the safe size limit'},
+                                           '_cockdex_local_uncertain': True}
                         waiter['event'].set()
                     self.suppressing_private_frame = not raw.endswith(b'\n')
                     return True
@@ -307,6 +312,8 @@ class Relay:
                 raise RelayError('Native owner has not confirmed the operation', 504)
             value = waiter['value']
             if 'error' in value:
+                if value.get('_cockdex_local_uncertain') is True:
+                    raise RelayError('Native reply exceeds the safe size limit; operation outcome is uncertain', 504)
                 error = RelayError('Native owner rejected the operation: ' + str(value['error'].get('message', 'unknown error')), 409)
                 error.native_rejected = True
                 raise error
@@ -621,6 +628,7 @@ class Relay:
                     'supports_url_elicitation': True,
                     'supports_extended_forms': extended_forms_available(),
                     'supports_strict_auto_review': True,
+                    **(self.worker_event_relay.capabilities() if self.worker_event_relay else {}),
                     'pending': [copy.deepcopy(v) for v in self.pending.values()
                                 if thread_id is None or v['thread_id'] == thread_id]}
 
@@ -774,6 +782,8 @@ class RelayHandler(BaseHTTPRequestHandler):
                 value['supports_url_elicitation'] = True
                 value['supports_extended_forms'] = extended_forms_available()
                 value['supports_strict_auto_review'] = True
+                if self.server.relay.worker_event_relay:
+                    value.update(self.server.relay.worker_event_relay.capabilities())
             elif self.path == '/v1/pending':
                 value = self.server.relay.snapshot()
             else:
@@ -783,9 +793,11 @@ class RelayHandler(BaseHTTPRequestHandler):
             self._reply(error.status, {'error': str(error)})
 
     def do_POST(self):
+        worker_path = self.path in {'/v1/worker/event', '/v1/worker/target', '/v1/worker/history'}
+        worker_called = False
         try:
             self._authorize()
-            if self.path not in {'/v1/respond', '/v1/question/respond', '/v1/message', '/v1/interrupt'}:
+            if self.path not in {'/v1/respond', '/v1/question/respond', '/v1/message', '/v1/interrupt'} and not (worker_path and self.server.relay.worker_event_relay):
                 raise RelayError('Unknown endpoint', 404)
             if self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type') != 'application/json':
                 raise RelayError('JSON with explicit length required', 400)
@@ -793,12 +805,20 @@ class RelayHandler(BaseHTTPRequestHandler):
             if not 0 < length <= (MAX_FRAME - 4096 if self.path == '/v1/message' else 256 * 1024):
                 raise RelayError('Response too large', 413)
             value = json.loads(self.rfile.read(length))
-            handler = self.server.relay.send_message if self.path == '/v1/message' else self.server.relay.interrupt if self.path == '/v1/interrupt' else self.server.relay.respond_question if self.path == '/v1/question/respond' else self.server.relay.respond
+            if worker_path:
+                worker_called = True
+                worker = self.server.relay.worker_event_relay
+                handler = worker.submit if self.path == '/v1/worker/event' else worker.history if self.path == '/v1/worker/history' else worker.validate_target
+            else:
+                handler = self.server.relay.send_message if self.path == '/v1/message' else self.server.relay.interrupt if self.path == '/v1/interrupt' else self.server.relay.respond_question if self.path == '/v1/question/respond' else self.server.relay.respond
             self._reply(200, handler(value))
         except RelayError as error:
-            self._reply(error.status, {'error': str(error)})
+            flags = {key: True for key in ('no_dispatch', 'native_rejected', 'delivery_rejected') if getattr(error, key, False) is True} if worker_path else {}
+            if worker_path and not worker_called:
+                flags.update(no_dispatch=True, delivery_rejected=True)
+            self._reply(error.status, {'error': str(error), **flags})
         except (ValueError, UnicodeError, RecursionError):
-            self._reply(400, {'error': 'Invalid JSON or length'})
+            self._reply(400, {'error': 'Invalid JSON or length', **({'no_dispatch': True, 'delivery_rejected': True} if worker_path and not worker_called else {})})
 
 
 class RelayAdapter:
@@ -828,7 +848,7 @@ class RelayAdapter:
                     or not url.port or url.path or url.query or url.fragment or url.username
                     or not isinstance(token, str) or len(token) != 64):
                 raise RelayError('Invalid relay registry')
-            connection = http.client.HTTPConnection('127.0.0.1', url.port, timeout=15 if path in {'/v1/message', '/v1/interrupt'} else 10 if path == '/v1/question/respond' else 3)
+            connection = http.client.HTTPConnection('127.0.0.1', url.port, timeout=15 if path in {'/v1/message', '/v1/interrupt', '/v1/worker/event', '/v1/worker/target', '/v1/worker/history'} else 10 if path == '/v1/question/respond' else 3)
             headers = {'Authorization': 'Bearer ' + token, 'X-Relay-CSRF': token,
                        'Content-Type': 'application/json'}
             try:
@@ -841,7 +861,12 @@ class RelayAdapter:
                     raise RelayError('Relay response too large')
                 value = json.loads(data)
                 if response.status != 200:
-                    raise RelayError(value.get('error', 'Relay request failed'), response.status)
+                    error = RelayError(value.get('error', 'Relay request failed'), response.status)
+                    if path in {'/v1/worker/event', '/v1/worker/target', '/v1/worker/history'}:
+                        for key in ('no_dispatch', 'native_rejected', 'delivery_rejected'):
+                            if value.get(key) is True:
+                                setattr(error, key, True)
+                    raise error
                 if value.get('epoch') != saved['epoch']:
                     raise RelayError('Relay engine has changed')
                 return value
@@ -941,6 +966,8 @@ def reviewed_plan_document(path):
             or plan.get('reviewed') is not True
             or any(plan.get('gates', {}).get(gate) is not True for gate in GATES)):
         raise RelayError('Desktop relay activation has not passed runtime review')
+    if 'workerEventsEnabled' in plan and type(plan['workerEventsEnabled']) is not bool:
+        raise RelayError('workerEventsEnabled must be an explicit boolean')
     return plan
 
 
@@ -1104,7 +1131,7 @@ def desktop_mcp_launch_args(arguments, engine, codex_home):
     return result
 
 
-def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True, activation_reason=None):
+def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True, activation_reason=None, *, worker_events=False):
     """Launch exactly one provided engine; caller has already checked the plan."""
     # A blocked BufferedReader daemon can abort Python finalization if the core
     # exits before Desktop closes stdin. Raw IO has no such buffered-reader lock.
@@ -1119,7 +1146,7 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True,
         with write_lock:
             write_all(child.stdin, raw)
 
-    relay = Relay(write)
+    relay = Relay(write, worker_events=worker_events)
     token = secrets.token_hex(32)
     server = None
     serving = None
@@ -1230,15 +1257,25 @@ def main(arguments=None):
                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         try:
             activation_reason = None
+            worker_events = False
             plan = load_current_plan(plan_path, current)
             engine = Path(plan['engine'])
             mirror = current is None or current.resolve() == engine.resolve()
             if not mirror:
                 engine = current
+            if plan.get('workerEventsEnabled') is True and mirror:
+                from worker_relay import verify_worker_engine
+                from engine_compatibility import CompatibilityError
+                try:
+                    verify_worker_engine(engine)
+                except (CompatibilityError, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired) as error:
+                    raise RelayError('Worker event protocol compatibility check failed: ' + str(error)) from None
+                worker_events = True
         except (RelayError, OSError, ValueError, KeyError) as error:
             if current is None:
                 raise RelayError('No reviewed engine or OS-assigned Desktop package is available') from None
             engine, mirror, plan = current, False, {}
+            worker_events = False
             activation_reason = 'incompatible' if 'compatibility check failed' in str(error) else 'unavailable'
         if original.count('app-server') != 1:
             raise RelayError('Only the original stdio app-server invocation is supported')
@@ -1255,7 +1292,7 @@ def main(arguments=None):
             original = desktop_mcp_launch_args(
                 original, engine, os.environ.get('CODEX_HOME') or Path.home() / '.codex')
         return run_relay([str(engine), *original], plan.get('registry', folder / 'active.json'),
-                         mirror=mirror, activation_reason=activation_reason)
+                         mirror=mirror, activation_reason=activation_reason, worker_events=worker_events)
     except (RelayError, OSError, ValueError, KeyError) as error:
         if sys.stderr:
             print('Desktop relay: ' + str(error), file=sys.stderr)

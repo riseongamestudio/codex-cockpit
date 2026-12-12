@@ -178,13 +178,26 @@ def probe_metadata(engine, environment, timeout=10):
         process.stdout.close()
 
 
-def verify_bundled_upgrade(engine, contract_path=None):
+def verify_bundled_upgrade(engine, contract_path=None, *, extra_contract_path=None):
     """Called only after Desktop's OS-assigned package resolver supplied engine."""
     engine = Path(engine)
     contract_path = Path(contract_path) if contract_path else Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'relay-protocol-contract.json'
     baseline = json.loads(contract_path.read_text(encoding='utf-8'))
     if not isinstance(baseline, dict) or baseline.get('version') != CONTRACT_VERSION:
         raise CompatibilityError('Unsupported bundled protocol contract')
+    extra = None
+    extra_files = {'v2/TurnStartParams.json': 'outgoing', 'v2/ThreadItemsListParams.json': 'outgoing',
+                   'v2/ThreadItemsListResponse.json': 'incoming'}
+    if extra_contract_path is not None:
+        extra_path = Path(extra_contract_path)
+        if extra_path.stat().st_size > 2 * 1024 * 1024:
+            raise CompatibilityError('Additional worker protocol contract exceeds its size limit')
+        extra_bytes = extra_path.read_bytes()
+        extra = json.loads(extra_bytes)
+        if (not isinstance(extra, dict) or extra.get('version') != CONTRACT_VERSION
+                or extra.get('workerEventsProtocol') != 1 or not isinstance(extra.get('documents'), dict)
+                or set(extra['documents']) != set(extra_files)):
+            raise CompatibilityError('Unsupported additional worker protocol contract')
     with engine.open('rb') as source: digest = hashlib.file_digest(source, 'sha256').hexdigest()
     with tempfile.TemporaryDirectory(prefix='cockdex-engine-check-') as temporary:
         folder = Path(temporary)
@@ -199,6 +212,9 @@ def verify_bundled_upgrade(engine, contract_path=None):
         if result.returncode: raise CompatibilityError('Bundled engine cannot generate its protocol schema')
         for filename, direction in CONTRACT_FILES.items():
             validate_schema(baseline['documents'][filename], contract_document(schemas, filename), direction)
+        if extra is not None:
+            for filename, direction in extra_files.items():
+                validate_schema(extra['documents'][filename], contract_document(schemas, filename), direction)
         # Sandbox setup belongs to the actual user's Codex home. Probe it in a
         # fresh metadata-only server; never copy auth or invoke sandbox/setup.
         metadata_env = env.copy()
@@ -208,4 +224,5 @@ def verify_bundled_upgrade(engine, contract_path=None):
         if hashlib.file_digest(source, 'sha256').hexdigest() != digest:
             raise CompatibilityError('Bundled engine changed during compatibility checks')
     return {'engine': str(engine), 'engineSha256': digest, 'protocolContractVersion': CONTRACT_VERSION,
-            'schemaCompatible': True, 'isolatedInitialize': True, 'sandboxReady': True, 'modelCalls': 0}
+            'schemaCompatible': True, 'isolatedInitialize': True, 'sandboxReady': True, 'modelCalls': 0,
+            **({'workerProtocolCompatible': True, 'workerProtocolContractSha256': hashlib.sha256(extra_bytes).hexdigest()} if extra is not None else {})}

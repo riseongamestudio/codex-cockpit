@@ -1,0 +1,291 @@
+"""Explicit opt-in Cockdex CLI worker-event gateway. No Desktop bootstrap."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import sys
+import threading
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
+from app_paths import integration_data
+from worker_gateway import (GatewayError, GatewayHTTP, WorkerGateway, WorkerRelayTransport,
+                            call_gateway, identifier, parse_json, private_json, read_json_file,
+                            verify_executor_evidence)
+
+
+def output(value):
+    print(json.dumps(value, ensure_ascii=False, separators=(',', ':')), flush=True)
+
+
+def state_directory(value):
+    directory = Path(value).absolute() if value else integration_data() / 'worker-events'
+    if directory.is_symlink():
+        raise GatewayError('invalid_state_directory')
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not directory.is_dir():
+        raise GatewayError('invalid_state_directory')
+    return directory
+
+
+def supervisor(directory):
+    saved = read_json_file(directory / 'supervisor.json')
+    if not isinstance(saved, dict) or saved.get('protocol') != 1:
+        raise GatewayError('invalid_supervisor_descriptor')
+    return saved
+
+
+def publish_descriptor(path, value):
+    if path.exists():
+        old = read_json_file(path, 8192)
+        from desktop_relay import process_alive
+        # An unknown/malformed PID is treated as alive, never replaced.
+        if not isinstance(old, dict) or process_alive(old.get('pid')):
+            raise GatewayError('gateway_already_running_or_unverified', 409)
+        private_json(path, value, replace=True)
+    else:
+        private_json(path, value)
+
+
+def serve(args):
+    from worker_events import WorkerEvents
+    directory = state_directory(args.state_dir)
+    registry, admin_path = directory / 'active.json', directory / 'supervisor.json'
+    stop = threading.Event()
+    with WorkerEvents(directory / 'events.sqlite') as store:
+        gateway = WorkerGateway(store, WorkerRelayTransport(), codex_home(args), registry)
+        server = GatewayHTTP(gateway)
+        public = server.descriptor()
+        privileged = dict(public, credential=server.admin_token)
+        published = []
+        try:
+            # Publish the supervisor secret before the public descriptor. No
+            # listener processes requests until both files are durable.
+            for path, value in ((admin_path, privileged), (registry, public)):
+                publish_descriptor(path, value)
+                published.append((path, value))
+            def drain():
+                while not stop.is_set():
+                    try:
+                        gateway.drain()
+                    except Exception:
+                        # A diagnostic code only; do not log event content or
+                        # credentials. Queued/submitted durability is in SQLite.
+                        print('worker_gateway_dispatch_deferred', file=sys.stderr)
+                    stop.wait(3)
+            runner = threading.Thread(target=drain, daemon=True)
+            runner.start()
+            output({'state': 'listening', 'protocol': 1, 'gateway_registry': str(registry),
+                    'supervisor_descriptor': str(admin_path)})
+            server.serve_forever(poll_interval=.2)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop.set()
+            server.server_close()
+            if 'runner' in locals():
+                runner.join(timeout=30)
+            for path, expected in reversed(published):
+                try:
+                    if read_json_file(path) == expected:
+                        path.unlink()
+                except (GatewayError, OSError):
+                    pass
+
+
+def codex_home(args):
+    return Path(args.codex_home).absolute() if args.codex_home else Path(os.environ.get('CODEX_HOME', Path.home() / '.codex')).absolute()
+
+
+def capture(args):
+    """Extract evidence from actual saved exec stdout; never invent an identity."""
+    source = Path(args.exec_jsonl).absolute()
+    if source.is_symlink() or not source.is_file() or source.stat().st_size > 64 * 1024 * 1024:
+        raise GatewayError('invalid_executor_stdout')
+    started = None
+    with source.open('rb') as stream:
+        for index, raw in enumerate(stream):
+            if index >= 100000 or len(raw) > 96 * 1024:
+                raise GatewayError('executor_stdout_limit')
+            if index == 0:
+                raw = raw.removeprefix(b'\xef\xbb\xbf')
+            if not raw.strip():
+                continue
+            item = parse_json(raw)
+            if isinstance(item, dict) and item.get('type') == 'thread.started':
+                if started is not None:
+                    raise GatewayError('ambiguous_executor_started_event')
+                started = {'type': 'thread.started', 'thread_id': identifier(item.get('thread_id'))}
+    if started is None:
+        raise GatewayError('executor_started_event_required')
+    started_path = Path(args.thread_started_file).absolute()
+    if started_path.exists():
+        if read_json_file(started_path) != started:
+            raise GatewayError('executor_evidence_conflict', 409)
+    else:
+        private_json(started_path, started)
+    matches = []
+    home = codex_home(args)
+    for subfolder in ('sessions', 'archived_sessions'):
+        root = home / subfolder
+        if not root.exists():
+            continue
+        for candidate in root.rglob('*' + started['thread_id'] + '*.jsonl'):
+            if len(matches) >= 16:
+                raise GatewayError('ambiguous_worker_rollout')
+            try:
+                verify_executor_evidence(home, started_path, candidate.absolute())
+                matches.append(candidate.absolute())
+            except GatewayError:
+                continue
+    if len(matches) != 1:
+        raise GatewayError('worker_rollout_not_unique', 409)
+    evidence = {'worker_thread_id': started['thread_id'], 'thread_started_file': str(started_path),
+                'worker_rollout_file': str(matches[0]), 'codex_home': str(home)}
+    evidence_path = Path(args.evidence_file).absolute()
+    if evidence_path.exists():
+        if read_json_file(evidence_path) != evidence:
+            raise GatewayError('executor_evidence_conflict', 409)
+    else:
+        private_json(evidence_path, evidence)
+    output(evidence)
+
+
+def register(args):
+    directory = state_directory(args.state_dir)
+    admin = supervisor(directory)
+    credentials = Path(args.credentials).absolute()
+    # A durable local registration plan exists before remote registration. Its
+    # immutable key and credential make a lost admin response safe to retry.
+    worker = verify_executor_evidence(codex_home(args), args.thread_started_file, args.worker_rollout_file)
+    target = identifier(args.main_thread_id)
+    if credentials.exists():
+        plan = read_json_file(credentials)
+        if (not isinstance(plan, dict) or plan.get('protocol') != 1
+                or plan.get('worker_thread_id') != worker or plan.get('main_thread_id') != target
+                or plan.get('name') != args.name
+                or plan.get('gateway_registry') != str(directory / 'active.json')):
+            raise GatewayError('registration_plan_conflict', 409)
+    else:
+        plan = {'protocol': 1, 'registration_id': str(uuid.uuid4()), 'credential': secrets.token_urlsafe(32),
+                'worker_thread_id': worker, 'main_thread_id': target,
+                'name': args.name,
+                'gateway_registry': str(directory / 'active.json')}
+        private_json(credentials, plan)
+    body = {'thread_started_file': str(Path(args.thread_started_file).absolute()),
+            'worker_rollout_file': str(Path(args.worker_rollout_file).absolute()),
+            'main_thread_id': target, 'name': args.name,
+            'registration_id': plan['registration_id'], 'credential': plan['credential']}
+    result = call_gateway(admin, '/v1/admin/register', body=body, credential=admin['credential'])
+    if any(result.get(key) != plan[key] for key in ('registration_id', 'worker_thread_id', 'main_thread_id')):
+        raise GatewayError('registration_receipt_mismatch', 409)
+    output({key: result[key] for key in ('registration_id', 'worker_thread_id', 'main_thread_id')})
+
+
+def revoke(args):
+    admin = supervisor(state_directory(args.state_dir))
+    output(call_gateway(admin, '/v1/admin/revoke', body={'registration_id': identifier(args.registration_id)},
+                        credential=admin['credential']))
+
+
+def reconcile(args):
+    admin = supervisor(state_directory(args.state_dir))
+    event = read_json_file(args.event_file)
+    if not isinstance(event, dict) or set(event) != {'event_id', 'kind', 'text'}:
+        raise GatewayError('invalid_event_file')
+    event_id = identifier(event['event_id'])
+    result = call_gateway(admin, '/v1/admin/reconcile', body={'event_id': event_id}, credential=admin['credential'])
+    if result.get('event_id') != event_id:
+        raise GatewayError('event_receipt_mismatch', 409)
+    receipt = Path(args.receipt_file).absolute() if args.receipt_file else Path(str(Path(args.event_file).absolute()) + '.receipt.json')
+    private_json(receipt, result, replace=True)
+    output(result)
+
+
+def prepare(args):
+    path = Path(args.text_file)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 64000:
+        raise GatewayError('invalid_text_file')
+    text = path.read_text(encoding='utf-8')
+    if not text.strip() or '\x00' in text:
+        raise GatewayError('invalid_event_text')
+    event = {'event_id': identifier(args.event_id) if args.event_id else str(uuid.uuid4()),
+             'kind': args.kind, 'text': text}
+    private_json(Path(args.event_file).absolute(), event)
+    output({'event_id': event['event_id'], 'state': 'prepared', 'event_file': str(Path(args.event_file).absolute())})
+
+
+def worker_call(args, send):
+    credentials = read_json_file(args.credentials)
+    if not isinstance(credentials, dict) or credentials.get('protocol') != 1:
+        raise GatewayError('invalid_worker_credentials')
+    registry = credentials.get('gateway_registry')
+    if not isinstance(registry, str) or not Path(registry).is_absolute():
+        raise GatewayError('invalid_gateway_registry')
+    descriptor = read_json_file(registry)
+    event = read_json_file(args.event_file)
+    if not isinstance(event, dict) or set(event) != {'event_id', 'kind', 'text'}:
+        raise GatewayError('invalid_event_file')
+    event_id = identifier(event['event_id'])
+    result = call_gateway(descriptor, '/v1/events' if send else '/v1/events/' + event_id,
+                          body=event if send else None, registration=credentials.get('registration_id'),
+                          credential=credentials.get('credential'))
+    if (result.get('event_id') != event_id or result.get('registration_id') != credentials.get('registration_id')
+            or result.get('worker_thread_id') != credentials.get('worker_thread_id')
+            or result.get('main_thread_id') != credentials.get('main_thread_id')):
+        raise GatewayError('event_receipt_mismatch', 409)
+    receipt = Path(args.receipt_file).absolute() if args.receipt_file else Path(str(Path(args.event_file).absolute()) + '.receipt.json')
+    private_json(receipt, result, replace=True)
+    output(result)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--state-dir', help='Explicit private gateway directory (default ~/.cockdex/worker-events)')
+    parser.add_argument('--codex-home', help='Supervisor session evidence root (default CODEX_HOME or ~/.codex)')
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('serve', help='Start opt-in local gateway; does not launch/restart Desktop')
+    extraction = commands.add_parser('capture', help='Supervisor: extract real thread.started from saved codex exec JSONL and match its rollout')
+    extraction.add_argument('--exec-jsonl', required=True)
+    extraction.add_argument('--thread-started-file', required=True)
+    extraction.add_argument('--evidence-file', required=True)
+    registration = commands.add_parser('register', help='Privileged supervisor: bind actual executor to an existing Desktop chat')
+    registration.add_argument('--thread-started-file', required=True)
+    registration.add_argument('--worker-rollout-file', required=True)
+    registration.add_argument('--main-thread-id', required=True)
+    registration.add_argument('--name', default='')
+    registration.add_argument('--credentials', required=True, help='Private file written before dispatch; never print its contents')
+    revocation = commands.add_parser('revoke', help='Privileged supervisor: revoke one registration')
+    revocation.add_argument('--registration-id', required=True)
+    recovery = commands.add_parser('reconcile', help='Privileged supervisor: read exact native history for an uncertain event; never resend')
+    recovery.add_argument('--event-file', required=True)
+    recovery.add_argument('--receipt-file')
+    preparation = commands.add_parser('prepare', help='Durably create an immutable event and UUID before any network request')
+    preparation.add_argument('--event-file', required=True)
+    preparation.add_argument('--event-id', help='Optional caller-owned stable UUID')
+    preparation.add_argument('--kind', required=True, choices=('completed', 'blocked', 'failed'))
+    preparation.add_argument('--text-file', required=True)
+    for name in ('send', 'receipt'):
+        command = commands.add_parser(name, help='Send/read the SAME prepared event; never regenerates its UUID')
+        command.add_argument('--credentials', required=True)
+        command.add_argument('--event-file', required=True)
+        command.add_argument('--receipt-file')
+    args = parser.parse_args(argv)
+    try:
+        {'serve': serve, 'capture': capture, 'register': register, 'revoke': revoke, 'reconcile': reconcile, 'prepare': prepare,
+         'send': lambda value: worker_call(value, True),
+         'receipt': lambda value: worker_call(value, False)}[args.command](args)
+        return 0
+    except Exception as error:
+        code = getattr(error, 'code', 'worker_command_failed')
+        output({'error': code if isinstance(code, str) and code.replace('_', '').isalnum() else 'worker_command_failed',
+                'retry': 'Use the same registration/event files; never generate a replacement UUID after uncertain delivery.'})
+        return 2
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    raise SystemExit(main())
