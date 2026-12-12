@@ -1,6 +1,136 @@
 # Worker pilot — 2026-12-12
 
-**Trạng thái: MAIN_NOT_READY; chưa kích hoạt.** Main `01a2687c-d9ac-7ce0-bfd0-59f0cdeb7548` đã thu hồi `MAIN_READY` trước đó và tiếp tục pack build. `MAIN_NOT_READY` mới nhất thay thế hoàn toàn tín hiệu cũ. ABook đã được hỏi checkpoint trước khi thu hồi; việc đó không cho phép activation. ABook, mọi chủ chat đang chạy khác và chính Cockdex còn phải xác nhận checkpoint trong một cửa sổ bảo trì tương lai. Root còn hoàn tất Android QA. Tài liệu này là kế hoạch để duyệt, không phải lệnh chạy ngay.
+**Checkpoint mới: owner đã được nạp; live worker pilot vẫn NOT_RUN.** Các phần
+activation/NOT_READY bên dưới là kế hoạch và snapshot lịch sử, không còn là mô
+tả owner hiện tại và không được dùng để restart thêm. Root xác nhận lần reload
+phối hợp đã mở main PID `77068`, Relay `28552`, engine `85768`, epoch có tiền tố
+`43a961fa`; owner cũ đã dừng và ABook gate được giữ. Những PID này là checkpoint
+tại thời điểm báo, không phải danh sách cho phép dừng tiến trình trong tương lai.
+Agent audit không tự gửi/register event, khởi chạy gateway/worker, hay restart.
+
+Đọc tệp local hiện tại xác nhận:
+
+- Live plan `.cockdex/desktop-relay/review.json`: SHA-256
+  `e1e8be6a609ec470eea10321123b105b56529748446ca01e99008dd57fda0c2e`.
+- Helper tại
+  `C:\Users\NGDtuanh\AppData\Local\Programs\Cockdex\desktop-relay\worker-count-lifetime-20261212\CodexDesktopRelay.exe`:
+  SHA-256 `9fdcdad13261e86350375737ca9bf537617cd7aaf4ec8d29495f11ca73537fe1`;
+  `workerEventsEnabled` trong plan là boolean `true`.
+- Source Relay `app/desktop_relay.py`: SHA-256
+  `c5713362f191d15fbba53df3619e77de1d2ca42a57a8392f8e6654f95dc74526`.
+- CLI/gateway hiện tại có bản sửa launch metadata của genuine exec0.177.1;
+  `source=exec`, `originator=Codex Desktop` được giữ đúng, không giả thành
+  `codex_exec`. Chỉ source executor và hai launch label đã quan sát được chấp
+  nhận; Desktop main/subagent vẫn bị từ chối làm worker. Gói source-client cũ
+  không được sửa; CLI/gateway/control/desktop_relay trong đó là snapshot trước
+  các thay đổi này. Dùng checkout hiện tại và ghi hash mới vào evidence pilot.
+  Reload supervisor gateway với cùng WAL để nạp validator mới; không restart
+  Desktop hoặc bỏ qua register/capture bằng thao tác thủ công.
+
+Để pilot hiện tại, dùng checkout hiện tại + `.build-env/Scripts/python.exe`,
+không copy candidate plan/ZIP cũ lên live. Root phải lấy readiness mới của đúng
+Main `01a2687c-d9ac-7ce0-bfd0-59f0cdeb7548`, rồi đo riêng active và idle. Owner
+capability PASS chỉ là điều kiện trước; chưa có receipt hay quan sát Main cho
+event thật.
+
+## Lệnh hiện tại để root phối hợp, chưa thực thi
+
+Các lệnh sau chỉ là chuẩn bị. Supervisor giữ credential riêng tư, không đưa
+descriptor owner/supervisor hay nội dung `credentials.json` vào chat.
+
+```powershell
+$workerPython = 'C:\Users\NGDtuanh\Documents\Codex\codex-cockpit\.build-env\Scripts\python.exe'
+$workerCLI = 'C:\Users\NGDtuanh\Documents\Codex\codex-cockpit\scripts\cockdex-worker.py'
+$pilotState = 'C:\Users\NGDtuanh\.cockdex\worker-pilot-20261212\gateway-live-pilot'
+$evidenceHome = 'C:\Users\NGDtuanh\.codex'
+$pilotMain = '01a2687c-d9ac-7ce0-bfd0-59f0cdeb7548'
+
+# One foreground supervisor only. No automatic Desktop bootstrap/restart.
+& $workerPython $workerCLI --state-dir $pilotState --codex-home $evidenceHome serve
+```
+
+Trong terminal supervisor thứ hai, sau khi Main cho phép case đang đo, dùng
+chuỗi lệnh hiện tại dưới đây. Đặt `$pilotCase='ActivePilot'` trước, `IdlePilot`
+sau với worker genuine/registration/event riêng. Không dùng UUID Main làm UUID worker.
+Lấy `thread.started` từ stdout của `codex exec --json` thật, `capture` khớp header
+rollout `source=exec` và launch label đã quan sát `codex_exec` hoặc `Codex Desktop`.
+`register` chỉ bind vào Main hiện
+hữu đã loaded; không resume hay tạo chat để làm preflight đạt.
+
+```powershell
+# Reuse the current checkout/private-directory variables above in this terminal.
+$pilotCase = 'ActivePilot'
+$workerRun = Join-Path $pilotState $pilotCase
+New-Item -ItemType Directory -Path $workerRun -Force | Out-Null
+$workerPrompt = Get-Content -LiteralPath (Join-Path $workerRun 'prompt.txt') -Raw
+$workerStdout = & codex exec --json --output-last-message (Join-Path $workerRun 'result.txt') $workerPrompt
+$workerExit = $LASTEXITCODE
+[IO.File]::WriteAllLines((Join-Path $workerRun 'exec.jsonl'), [string[]]$workerStdout, [Text.UTF8Encoding]::new($false))
+& $workerPython $workerCLI --state-dir $pilotState --codex-home $evidenceHome capture `
+  --exec-jsonl (Join-Path $workerRun 'exec.jsonl') `
+  --thread-started-file (Join-Path $workerRun 'started.json') `
+  --evidence-file (Join-Path $workerRun 'evidence.json')
+if ($LASTEXITCODE -ne 0) { throw 'Capture failed; do not register/send' }
+$workerEvidence = Get-Content -LiteralPath (Join-Path $workerRun 'evidence.json') -Raw | ConvertFrom-Json
+& $workerPython $workerCLI --state-dir $pilotState --codex-home $evidenceHome register `
+  --thread-started-file $workerEvidence.thread_started_file `
+  --worker-rollout-file $workerEvidence.worker_rollout_file `
+  --main-thread-id $pilotMain --name $pilotCase `
+  --credentials (Join-Path $workerRun 'credentials.json')
+if ($LASTEXITCODE -ne 0) { throw 'Registration failed; do not send' }
+
+# Set this only after reviewing workerExit AND the actual result.
+$workerOutcome = 'completed'
+& $workerPython $workerCLI --state-dir $pilotState --codex-home $evidenceHome prepare `
+  --kind $workerOutcome --text-file (Join-Path $workerRun 'result.txt') `
+  --event-file (Join-Path $workerRun 'event.json')
+if ($LASTEXITCODE -ne 0) { throw 'Preparation failed; do not send' }
+# STOP here for the exact active/idle preflight below and root's case gate.
+# Once allowed, send this immutable file only once:
+& $workerPython $workerCLI --state-dir $pilotState --codex-home $evidenceHome send `
+  --credentials (Join-Path $workerRun 'credentials.json') --event-file (Join-Path $workerRun 'event.json')
+& $workerPython $workerCLI --state-dir $pilotState --codex-home $evidenceHome receipt `
+  --credentials (Join-Path $workerRun 'credentials.json') --event-file (Join-Path $workerRun 'event.json')
+```
+
+`prompt.txt` là tác vụ pilot nhỏ của root, chỉ trả kết quả/marker case duy nhất,
+không tool hay thay file. Nó phải có trước lệnh executor và không phải credential
+hoặc nguyên log. `$workerOutcome` chấp nhận `completed`, `blocked`, `failed`; không
+tự suy chỉ từ exit code và không gắn `completed` khi result báo thất bại.
+
+Preflight chỉ đọc đúng API adapter ngay trước `send`:
+
+```powershell
+& $workerPython -c "import sys,json;sys.path.insert(0,r'C:\Users\NGDtuanh\Documents\Codex\codex-cockpit\app');from worker_gateway import WorkerRelayTransport;r=WorkerRelayTransport();print(json.dumps(r.target('01a2687c-d9ac-7ce0-bfd0-59f0cdeb7548')))"
+```
+
+Active case cần `ready:true/status:active`, lưu timestamp trước gửi và đối
+chiếu đầy đủ event UUID/worker/Main/hash/envelope trong history. `accepted` chỉ
+là handoff. Main xác nhận marker là observed, hành vi tiếp theo là processed;
+không gộp ba mốc. Nếu Main final giữa preflight và dispatch, ghi race, không
+gửi lại để sửa phép đo.
+
+Idle case chỉ sau active: chờ Main tự final rồi preflight `idle`; không nudge,
+timer thử, bridge message, resume hoặc fallback human message trong cửa sổ
+60 giây. `IDLE_WAKE_PASS` cần event thật dẫn tới turn/hành vi Main mới; chỉ
+accepted/item hiện lên chưa chứng minh wake. Theo dõi bằng đọc history và dữ
+liệu của root, không gửi tin hỏi Main trong cửa sổ đo.
+
+Receipt/WAL: stable event UUID + nội dung bất biến; duplicate đúng nội dung
+không dispatch lại, đổi nội dung/registration cùng UUID là conflict. `submitted`
+sau gateway crash thành `uncertain`, không requeue; gateway restart khác với
+restart Desktop và phải giữ nguyên SQLite/WAL/state directory. Mất HTTP reply
+thì `receipt` đúng file trước; chỉ supervisor dùng `reconcile` để đọc exact
+history. Không tạo event UUID mới hay gửi kind `completed/blocked/failed` giả
+để ép đủ coverage; các kind phải phản ánh kết quả worker thật. Các nhánh lỗi,
+duplicate và restart đã có suite cô lập, không chủ động gây native uncertainty
+trên Main để thử cơ chế phục hồi.
+
+---
+
+## Snapshot/kế hoạch trước activation (lịch sử)
+
+**Trạng thái lịch sử: MAIN_NOT_READY; chưa kích hoạt tại lúc viết phần này.** Main `01a2687c-d9ac-7ce0-bfd0-59f0cdeb7548` đã thu hồi `MAIN_READY` trước đó và tiếp tục pack build. Nội dung lịch sử bên dưới không cấp quyền activation/restart hiện tại.
 
 ## Đích, bằng chứng và giới hạn hiện tại
 

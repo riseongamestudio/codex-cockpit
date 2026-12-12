@@ -1,9 +1,12 @@
 # CLI worker-event gateway candidate
 
-This is an opt-in Cockdex source candidate, not a deployed callback service.
-It does not start or restart Codex Desktop, create a Desktop chat, or grant a
-standalone CLI worker a `codex_app` identity. The current loaded Relay019 cannot
-use it. Cockdex020 release packaging must not imply this candidate is active.
+This is an opt-in Cockdex source gateway, not an automatically deployed callback
+service. It does not start or restart Codex Desktop, create a Desktop chat, or
+grant a standalone CLI worker a `codex_app` identity. The coordinator reports the
+reviewed worker-enabled owner is now loaded; this alone does not prove actual
+Main delivery or idle wake. See the current checkpoint and separate pilot gates
+in [worker-pilot-2026-12-12.md](worker-pilot-2026-12-12.md). Release packaging must
+not imply that the gateway is running or that the live pilot passed.
 
 The prerequisite is a reviewed Desktop-owned Relay advertising all of:
 
@@ -40,8 +43,14 @@ An authorized supervisor starts `codex exec --json` and captures its actual
 `{"type":"thread.started","thread_id":"..."}` event into a small JSON file.
 Use the matching actual rollout file under the configured Codex `sessions/`
 or `archived_sessions/` directory. The installed CLI inspected during design
-was0.160.0. This candidate checks exact session UUID, `source:"exec"`, and
-`originator:"codex_exec"`; it fails closed if a future CLI changes this shape.
+was0.160.0. A later genuine bundled0.177.1 exec, launched from Desktop, kept
+`source:"exec"` but inherited `originator:"Codex Desktop"`. The validator checks
+the exact session UUID and exact executor source, accepting only the two observed
+launch labels `codex_exec` and `Codex Desktop`. A Desktop launch label does not
+turn an exec worker into a Desktop chat or grant any caller identity. Other
+origins/sources fail closed. Capture evidence and new private registration plans
+preserve `executor_launch_metadata` with the actual label and available CLI
+version; the source rollout is never rewritten to normalize it.
 The JSON event must come from the supervisor's real launched process. Do not
 write a fake event, use Main's UUID, or accept a worker-submitted arbitrary
 identity. The CLI includes a supervisor `capture` command that extracts this
@@ -64,7 +73,7 @@ $workerEvidence = Get-Content -LiteralPath C:\Work\AppWorker\evidence.json -Raw 
 Keep `$workerExit` before any later command changes `$LASTEXITCODE`; choose
 `completed`, `blocked`, or `failed` from the actual worker outcome. Do not send
 the entire stdout log as a report: it may contain tool data. `capture` accepts
-exactly one `thread.started`, checks the real `codex_exec` rollout, and refuses
+exactly one `thread.started`, checks the real executor rollout, and refuses
 conflicting/ambiguous evidence. The pipeline pattern and parser are tested with
 synthetic executor output; this candidate has not launched a real worker or
 measured Main wake. The normal installed `codex exec` help confirms the command
@@ -216,6 +225,13 @@ behavior, Desktop notification rendering, or idle-after-final wake. No user
 chat, active job, app configuration, or running Relay was changed by the test.
 
 ## Installed CLI capture measurement
+
+The original packaged source client retains the earlier validator. For the
+Desktop-inherited launch-label fix, use the current checkout CLI and gateway
+together. Restart only the supervisor gateway gracefully with its unchanged
+private SQLite/WAL directory to load source changes; no Desktop restart is
+required. A new CLI against an old gateway rejects a registration receipt that
+lacks matching observed launch metadata, rather than bypassing validation.
 
 The actual installed `codex-cli0.160.0` was executed with an isolated writable
 Codex home and a synthetic Responses provider bound to loopback. It emitted a

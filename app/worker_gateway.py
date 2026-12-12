@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 MAX_JSON = 96 * 1024
 MAX_TEXT = 64000
 PROTOCOL = 1
+EXECUTOR_ORIGINATORS = frozenset({'codex_exec', 'Codex Desktop'})
 
 
 class GatewayError(Exception):
@@ -97,7 +98,7 @@ def private_json(path, value, *, replace=False):
         temporary.unlink(missing_ok=True)
 
 
-def verify_executor_evidence(codex_home, started_path, rollout_path):
+def verify_executor_evidence(codex_home, started_path, rollout_path, *, with_metadata=False):
     """Check supervisor-provided executor evidence, never an HTTP worker claim.
 
     This is a local supervisor trust boundary, not cryptographic attestation of
@@ -124,9 +125,16 @@ def verify_executor_evidence(codex_home, started_path, rollout_path):
     payload = meta.get('payload') if isinstance(meta, dict) else None
     if (not isinstance(payload, dict) or meta.get('type') != 'session_meta'
             or payload.get('id') != worker_id or payload.get('source') != 'exec'
-            or payload.get('originator') != 'codex_exec'):
+            or not isinstance(payload.get('originator'), str)
+            or payload['originator'] not in EXECUTOR_ORIGINATORS):
         raise GatewayError('worker_executor_identity_mismatch')
-    return worker_id
+    # source=exec is the executor role. Originator is inherited launch metadata,
+    # not the worker's authority or proof that a human/another chat sent it.
+    metadata = {'source': 'exec', 'originator': payload['originator']}
+    version = payload.get('cli_version')
+    if isinstance(version, str) and 0 < len(version) <= 80 and '\0' not in version:
+        metadata['cli_version'] = version
+    return {'worker_thread_id': worker_id, 'executor_launch_metadata': metadata} if with_metadata else worker_id
 
 
 class WorkerGateway:
@@ -142,7 +150,8 @@ class WorkerGateway:
         main = identifier(body['main_thread_id'])
         if not isinstance(body['name'], str) or len(body['name']) > 120:
             raise GatewayError('invalid_worker_name')
-        worker = verify_executor_evidence(self.codex_home, body['thread_started_file'], body['worker_rollout_file'])
+        evidence = verify_executor_evidence(self.codex_home, body['thread_started_file'], body['worker_rollout_file'], with_metadata=True)
+        worker = evidence['worker_thread_id']
         if worker == main:
             raise GatewayError('worker_cannot_be_recipient')
         ready = self.relay.target(main)
@@ -153,7 +162,8 @@ class WorkerGateway:
         # worker-submitted events nor bearer credentials can change the binding.
         value = self.store.register_worker(worker, main, body['name'],
                                            registration_id=body['registration_id'], credential=body['credential'])
-        return dict(value, protocol=PROTOCOL, gateway_registry=str(self.registry_path.absolute()))
+        return dict(value, protocol=PROTOCOL, gateway_registry=str(self.registry_path.absolute()),
+                    executor_launch_metadata=evidence['executor_launch_metadata'])
 
     def submit(self, registration, credential, body):
         if not isinstance(body, dict) or set(body) != {'event_id', 'kind', 'text'}:

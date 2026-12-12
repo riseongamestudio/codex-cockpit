@@ -127,7 +127,7 @@ def capture(args):
             raise GatewayError('executor_evidence_conflict', 409)
     else:
         private_json(started_path, started)
-    matches = []
+    matches, rejected_candidates = [], []
     home = codex_home(args)
     for subfolder in ('sessions', 'archived_sessions'):
         root = home / subfolder
@@ -137,18 +137,27 @@ def capture(args):
             if len(matches) >= 16:
                 raise GatewayError('ambiguous_worker_rollout')
             try:
-                verify_executor_evidence(home, started_path, candidate.absolute())
-                matches.append(candidate.absolute())
-            except GatewayError:
-                continue
+                metadata = verify_executor_evidence(home, started_path, candidate.absolute(), with_metadata=True)
+                matches.append((candidate.absolute(), metadata))
+            except GatewayError as error:
+                rejected_candidates.append(error)
     if len(matches) != 1:
-        raise GatewayError('worker_rollout_not_unique', 409)
+        if not matches and len(rejected_candidates) == 1:
+            raise rejected_candidates[0]
+        raise GatewayError('worker_rollout_not_unique' if matches else
+                           'worker_rollout_verification_failed' if rejected_candidates else 'worker_rollout_not_found', 409)
     evidence = {'worker_thread_id': started['thread_id'], 'thread_started_file': str(started_path),
-                'worker_rollout_file': str(matches[0]), 'codex_home': str(home)}
+                'worker_rollout_file': str(matches[0][0]), 'codex_home': str(home),
+                'executor_launch_metadata': matches[0][1]['executor_launch_metadata']}
     evidence_path = Path(args.evidence_file).absolute()
     if evidence_path.exists():
-        if read_json_file(evidence_path) != evidence:
+        previous = read_json_file(evidence_path)
+        if previous != evidence and previous != {key: value for key, value in evidence.items() if key != 'executor_launch_metadata'}:
             raise GatewayError('executor_evidence_conflict', 409)
+        if previous != evidence:
+            # Upgrade only identical immutable evidence bindings. Preserve the
+            # actual observed launch label; never rewrite executor source data.
+            private_json(evidence_path, evidence, replace=True)
     else:
         private_json(evidence_path, evidence)
     output(evidence)
@@ -160,19 +169,21 @@ def register(args):
     credentials = Path(args.credentials).absolute()
     # A durable local registration plan exists before remote registration. Its
     # immutable key and credential make a lost admin response safe to retry.
-    worker = verify_executor_evidence(codex_home(args), args.thread_started_file, args.worker_rollout_file)
+    evidence = verify_executor_evidence(codex_home(args), args.thread_started_file, args.worker_rollout_file, with_metadata=True)
+    worker = evidence['worker_thread_id']
     target = identifier(args.main_thread_id)
     if credentials.exists():
         plan = read_json_file(credentials)
         if (not isinstance(plan, dict) or plan.get('protocol') != 1
                 or plan.get('worker_thread_id') != worker or plan.get('main_thread_id') != target
                 or plan.get('name') != args.name
+                or plan.get('executor_launch_metadata', evidence['executor_launch_metadata']) != evidence['executor_launch_metadata']
                 or plan.get('gateway_registry') != str(directory / 'active.json')):
             raise GatewayError('registration_plan_conflict', 409)
     else:
         plan = {'protocol': 1, 'registration_id': str(uuid.uuid4()), 'credential': secrets.token_urlsafe(32),
                 'worker_thread_id': worker, 'main_thread_id': target,
-                'name': args.name,
+                'name': args.name, 'executor_launch_metadata': evidence['executor_launch_metadata'],
                 'gateway_registry': str(directory / 'active.json')}
         private_json(credentials, plan)
     body = {'thread_started_file': str(Path(args.thread_started_file).absolute()),
@@ -182,7 +193,9 @@ def register(args):
     result = call_gateway(admin, '/v1/admin/register', body=body, credential=admin['credential'])
     if any(result.get(key) != plan[key] for key in ('registration_id', 'worker_thread_id', 'main_thread_id')):
         raise GatewayError('registration_receipt_mismatch', 409)
-    output({key: result[key] for key in ('registration_id', 'worker_thread_id', 'main_thread_id')})
+    if result.get('executor_launch_metadata') != evidence['executor_launch_metadata']:
+        raise GatewayError('registration_launch_metadata_mismatch', 409)
+    output({key: result[key] for key in ('registration_id', 'worker_thread_id', 'main_thread_id', 'executor_launch_metadata')})
 
 
 def revoke(args):
