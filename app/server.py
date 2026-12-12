@@ -43,7 +43,7 @@ from control import Controller, ControlAuth, ControlError, identifier
 from notifications import WindowsNotifier
 from push_alerts import PushAlerts
 from notification_preferences import NotificationPreferences
-from updates import UpdateChecker
+from updates import UpdateChecker, client_update_status
 from android_updates import AndroidUpdates, AndroidUpdateUnavailable, APK_NAME, DOWNLOAD_PATH
 from agent_threads import AgentThreads
 from pet import PetManager
@@ -2993,7 +2993,7 @@ class Handler(BaseHTTPRequestHandler):
                 query = parse_qs(url.query, max_num_fields=1)
                 if set(query) - {'force'} or query.get('force', ['0'])[0] not in {'0', '1'}:
                     raise ValueError('Invalid update query')
-                self.json(200, UPDATES.status(force=query.get('force', ['0'])[0] == '1'))
+                self.json(200, client_update_status(UPDATES.status(force=query.get('force', ['0'])[0] == '1'), self.headers.get('User-Agent', '')))
             except ControlError as exc:
                 self.json(exc.status, {'error': str(exc)})
             except ValueError:

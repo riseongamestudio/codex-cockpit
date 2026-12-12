@@ -11,7 +11,19 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1] / 'app'
 sys.path.insert(0, str(ROOT))
-from updates import ASSETS, CURRENT_VERSION, REPOSITORY, UpdateChecker, release_info, version
+from updates import ASSETS, CURRENT_VERSION, REPOSITORY, UpdateChecker, release_info, version, client_update_status
+
+pc_current = {'current': '0.1.20', 'latest': '0.1.20', 'available': False,
+              'android_url': 'https://github.com/riseongamestudio/Cockdex/releases/download/v0.1.20/Cockdex-android.apk'}
+for ua in ('Android CockdexAndroid/0.1.16', 'Android CodexCockpitAndroid/0.1.16'):
+    phone = client_update_status(pc_current, ua)
+    assert phone['current'] == '0.1.16' and phone['available'] and phone['platform'] == 'android'
+    assert pc_current['available'] is False, 'A phone projection cannot mutate shared PC state'
+for ua in ('Android CockdexAndroid/0.1.20', 'Android CockdexAndroid/0.1.21'):
+    assert not client_update_status(pc_current, ua)['available']
+assert not client_update_status({**pc_current, 'android_url': None}, 'Android CockdexAndroid/0.1.16')['available']
+for ua in ('Windows', 'Android Chrome/130', 'CockdexAndroid/0.1.16.evil'):
+    assert client_update_status(pc_current, ua) == pc_current
 
 def release(tag='v0.2.0', **extra):
     return {'tag_name': tag, 'html_url': 'https://github.com/' + REPOSITORY + '/releases/tag/' + tag,

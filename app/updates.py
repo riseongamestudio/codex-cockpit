@@ -16,6 +16,24 @@ API_URL = 'https://api.github.com/repos/' + REPOSITORY + '/releases?per_page=20'
 ASSETS = {'windows_url': 'Cockdex-windows-x64.zip', 'android_url': 'Cockdex-android.apk'}
 LEGACY_ASSETS = {'windows_url': 'CodexCockpit-windows-x64.zip', 'android_url': 'CodexCockpit-android.apk'}
 _SEMVER = re.compile(r'v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z')
+_ANDROID_VERSION = re.compile(r'(?:Cockdex|CodexCockpit)Android/(\d+\.\d+\.\d+)(?=\s|$)')
+
+
+def client_update_status(state, user_agent=''):
+    """Older loaded phone pages also receive their own platform availability.
+
+    A page can outlive the PC update. Its old JS uses `available` directly, so
+    comparing only against the PC would hide an Android update until reload.
+    The UA is a display hint, never an authentication or download authority.
+    """
+    result = dict(state)
+    match = _ANDROID_VERSION.search(user_agent[:8192]) if isinstance(user_agent, str) else None
+    if match and version(match[1]) is not None:
+        result['current'] = match[1]
+        latest = version(result.get('latest'))
+        result['available'] = bool(latest and latest > version(match[1]) and result.get('android_url'))
+        result['platform'] = 'android'
+    return result
 
 
 def version(value):
