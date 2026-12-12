@@ -269,3 +269,17 @@ loại duyệt native gốc. `work/form-runtime-020.json`,
 Các mục hiển thị suy nghĩ, fold lệnh, quote, auto-history và orphan output đã cài mã sửa; mức kiểm chứng cụ thể ghi riêng ở bảng, không gom thành “xong hết”.
 
 Nguồn kiểm tra live: `work/request-audit-live-status.json`. Trong lượt audit đã chạy lại 5 bộ regression: overview, detail UI, external-control UI, restart và engine-upgrade; đều đạt. Không commit/push hay tạo automation.
+
+## Later direct requests and continuation
+
+These requests arrived after the original613-record audit. The existing
+historical rows remain evidence of their own measured versions.
+
+| ID | Request | Current result and limit |
+|---|---|---|
+| G26 | Phone image/file buttons do nothing; Check Updates incorrectly says latest | Actual OPPO was016, which lacks native picker. Signed020/code21 is now on GitHub with matching source and checksums. Installed PC API additionally projects Android availability for old loaded pages. Human retried and confirmed new version installed. No direct OPPO post-update version/pairing/push readback. work/release020/published.json and work/update-compat/runtime.json. |
+| G27 | View agents in a chat and operate them | Installed Agent panel and old child transcript navigation verified. Native v2 rejects direct child input; explicit text-only parent route identifies the real parent and confirms parent admission only. Direct Stop/attachments disabled there. Live parent-route send has not been verified. work/release020-installed-agent-runtime.json. |
+| G28 | Show incoming cross-chat messages | Exact native output/mirror parsing, safe full-envelope handling, stable IDs, bounded old-cache projection and lazy full text installed. Actual original Planka and Main messages visible. Transport labels do not prove a human/Claude author. |
+| G29 | Fish Sort remains running after completion | Orphan serial turn/cache state fixed, tests and installed idle state verified. Later actual Fish Sort work may legitimately become active again. work/latest-installed-runtime-020.json. |
+| G30 | Name the source chat; fold long incoming messages | Installed exact UUID title lookup, rename refresh, source link and default3-line preview. Actual original Main message:76.5px collapsed vs446.25px expanded in narrow Windows WebView; exact Main link and Back verified. Actual Android native tap and DOM also expand, but native compositor screenshot stalled; emulator GPU diagnosis remains separate. work/named-incoming-runtime.json. |
+| G31 | Official workerCLI reports into existing Main, including wake after final | Opt-in registered gateway candidate committed0e05861, WAL/idempotency/uncertainty and bounded read-only reconciliation reviewed. Frozen helper and fresh-venv client tests pass; actual isolated2770 engine proves idle start/active queue/persistence. Live Main pilot NOT run. Main is NOT READY for restart; Fish Sort is checkpointed. Never borrow contextThreadId or treat worker reports as new authority. docs/worker-gateway-cli.md. |
