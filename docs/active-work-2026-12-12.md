@@ -334,3 +334,26 @@ STAGED/readback to Main and exactmanualExit/reopen launcher to user. Afterreload
 verifyhelper89f6000d/epoch/flags and Edge/remote, notify Main+ABook; genuineworker
 active and idlewake pilots remain NOT_RUN. Public021 release still pending;
 never replace v020assets, build/copyhelpers before finalWindowsZIP.
+
+## STAGED_VERIFIED 18:45:57+07 — restart not yet performed
+
+Main freshREADY + ABook terminal/idle boundedREADY until18:50 + Cockdex all
+writersSAFE verified. Atomic live plan now candidate7b9d2eb8...; User
+CODEX_CLI_PATH points exactworker-candidate89f6000d. Process019 and Machineunset
+unchanged; active.json untouched. Backup verified at
+C:/Users/NGDtuanh/.cockdex/worker-pilot-20261212/backup/20261212T114557Z/manifest.json.
+Exact user step: fully exit Codex Desktop, then open private launcher
+C:/Users/NGDtuanh/.cockdex/worker-pilot-20261212/Open-Codex-worker-pilot.cmd.
+It refuses a still-running official app, verifieshelperhash/Userenv and opens
+the original installed package launcher. No restart or test event yet.
+
+After reload immediately verify actualhelperhash/epoch/workerflags; Edge/remote
+nonregression; supportedDesktopmessages Main andABook toresume/checkgate/rearm.
+Main activepilot THEN separate idlewake test, notyetmeasured. If readiness
+expires/revoked before reload, coordinate again; do not interrupt resumed jobs.
+Rollback helper work/worker-pilot-stage.py has exact backup, Userregistrykind
+and outsidechangeguards; never restore staleactive.json or killunrelatedjobs.
+
+Source935d906 onmain pushed. Onlygeneratedsession-cachebenchmark remainsdirty.
+Public021 release notyetpublished; artifacts need Windowshelperpackaging and
+releasechecksum/sourcebinding. Android021 signedSHA0f3c75c5... finalBackfixincluded.
