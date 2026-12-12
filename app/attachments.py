@@ -64,7 +64,7 @@ class Attachments:
         ids = body.get('attachments')
         if not ids:
             return body
-        if body.get('action') != 'send' or not isinstance(ids, list) or len(ids) > 8 or any(not isinstance(key, str) for key in ids):
+        if body.get('action') != 'send' or not isinstance(ids, list) or any(not isinstance(key, str) for key in ids):
             raise ControlError('Danh sách tệp không hợp lệ')
         thread_id = identifier(body.get('thread_id'))
         value = body.get('text', '')

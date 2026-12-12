@@ -87,19 +87,58 @@ def registry_claim(path):
         kernel.CloseHandle(handle)
 
 
+class RegistryConflictError(OSError):
+    """A live or unverifiable registration may never be displaced."""
+
+
 def publish_registry(path, value):
     with registry_claim(path):
         if path.exists():
             if path.is_symlink() or path.stat().st_size > 8192:
-                raise OSError('Invalid existing relay registration')
+                raise RegistryConflictError('Invalid existing relay registration')
             try: old = json.loads(path.read_bytes())
-            except (ValueError, OSError): raise OSError('Cannot verify existing relay owner') from None
+            except (ValueError, OSError): raise RegistryConflictError('Cannot verify existing relay owner') from None
             if not isinstance(old, dict) or old.get('schemaVersion') != 1 or process_alive(old.get('pid')):
-                raise OSError('Existing Desktop relay owner is still alive or unverified')
+                raise RegistryConflictError('Existing Desktop relay owner is still alive or unverified')
             path.unlink()  # Only an OS-proven dead owner, under the claim lock.
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'wb') as output:
             output.write(_json(value))
+
+
+def release_registry(path, owner):
+    """A delayed shutdown must never unlink a subsequent owner's registry."""
+    try:
+        with registry_claim(path):
+            if path.is_symlink() or path.stat().st_size > 8192:
+                return False
+            current = json.loads(path.read_bytes())
+            if current.get('schemaVersion') != 1 or not _runtime_matches_owner(current, owner):
+                return False
+            path.unlink()
+            return True
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def publish_instance_status(registry, owner, state):
+    """Credential-free diagnostics for this launch, separate from canonical owner."""
+    if state not in {'active', 'unavailable', 'incompatible', 'registration_conflict', 'desktop_exited'}:
+        return False
+    path = Path(registry).parent / ('instance-' + str(owner['pid']) + '.json')
+    temporary = path.with_suffix('.' + secrets.token_hex(8) + '.tmp')
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with temporary.open('x', encoding='utf-8') as output:
+            json.dump({key: owner[key] for key in ('pid', 'enginePid', 'epoch')}
+                      | {'version': 1, 'state': state, 'at': time.time()}, output)
+        temporary.replace(path)
+        return True
+    except (OSError, ValueError, KeyError):
+        return False
+    finally:
+        try: temporary.unlink(missing_ok=True)
+        except OSError: pass
 
 
 def _runtime_matches_owner(status, owner):
@@ -304,13 +343,18 @@ class Relay:
         with self.lock:
             if (not self.alive or len(self.internal_calls) >= 4096
                     or sum(not call.get('expired') for call in self.internal_calls.values()) >= 8):
-                raise RelayError('Native owner is unavailable')
+                raise RelayError('Native owner is unavailable', 503)
             self.internal_calls[rpc_id] = waiter
         try:
-            self.write_child(_json({'jsonrpc': '2.0', 'id': rpc_id, 'method': method, 'params': params}) + b'\n')
+            try:
+                self.write_child(_json({'jsonrpc': '2.0', 'id': rpc_id, 'method': method, 'params': params}) + b'\n')
+            except (OSError, ValueError):
+                raise RelayError('Native transport closed during write; operation outcome is uncertain', 504) from None
             if not waiter['event'].wait(timeout):
                 raise RelayError('Native owner has not confirmed the operation', 504)
             value = waiter['value']
+            if value.get('_cockdex_transport_closed') is True:
+                raise RelayError('Native transport closed before confirmation; operation outcome is uncertain', 504)
             if 'error' in value:
                 if value.get('_cockdex_local_uncertain') is True:
                     raise RelayError('Native reply exceeds the safe size limit; operation outcome is uncertain', 504)
@@ -324,6 +368,15 @@ class Relay:
             with self.lock:
                 waiter['expired'] = True
                 waiter.pop('value', None)
+
+    def transport_closed(self):
+        """Desktop input EOF makes a surviving orphan ineligible for new work."""
+        with self.lock:
+            self.alive = False
+            for waiter in self.internal_calls.values():
+                if not waiter.get('expired') and not waiter['event'].is_set():
+                    waiter['value'] = {'_cockdex_transport_closed': True}
+                    waiter['event'].set()
 
     def send_message(self, body):
         """Submit authenticated human input on this Desktop owner's connection.
@@ -373,6 +426,13 @@ class Relay:
                     raise RelayError('Active turn changed; refresh before sending')
                 params['expectedTurnId'] = turns[0]['id']
                 method = 'turn/steer'
+            # The input array has no count cap. Check the entire native frame,
+            # including per-item wrappers and steer identity, before submission.
+            # call_owner uses this fixed-width UUID request-id shape.
+            frame = {'jsonrpc': '2.0', 'id': 'cockdex-native-' + '0' * 36,
+                     'method': method, 'params': params}
+            if len(_json(frame)) + 1 > MAX_FRAME:
+                raise RelayError('Combined input exceeds the native transport byte limit; no user input was submitted', 413)
             dispatched = True
             native = self.call_owner(method, params, timeout=6)
             result = {'accepted': True, 'epoch': self.epoch, 'thread_id': thread_id,
@@ -667,12 +727,17 @@ class Relay:
 def write_all(stream, raw):
     """Raw pipe writes may be short; preserve every original protocol byte."""
     remaining = memoryview(raw)
-    while remaining:
-        written = stream.write(remaining)
-        if not isinstance(written, int) or written <= 0 or written > len(remaining):
-            raise OSError('Native protocol write made no progress')
-        remaining = remaining[written:]
-    stream.flush()
+    try:
+        while remaining:
+            written = stream.write(remaining)
+            if not isinstance(written, int) or written <= 0 or written > len(remaining):
+                raise OSError('Native protocol write made no progress')
+            remaining = remaining[written:]
+        stream.flush()
+    except ValueError:
+        # Python closed FileIO raises ValueError, not BrokenPipeError. Preserve
+        # transport uncertainty; this is never a malformed HTTP JSON body.
+        raise OSError('Native protocol stream is closed') from None
 
 
 def pump(source, consume, frame_lock=None):
@@ -795,6 +860,7 @@ class RelayHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         worker_path = self.path in {'/v1/worker/event', '/v1/worker/target', '/v1/worker/history'}
         worker_called = False
+        handler_entered = False
         try:
             self._authorize()
             if self.path not in {'/v1/respond', '/v1/question/respond', '/v1/message', '/v1/interrupt'} and not (worker_path and self.server.relay.worker_event_relay):
@@ -811,14 +877,23 @@ class RelayHandler(BaseHTTPRequestHandler):
                 handler = worker.submit if self.path == '/v1/worker/event' else worker.history if self.path == '/v1/worker/history' else worker.validate_target
             else:
                 handler = self.server.relay.send_message if self.path == '/v1/message' else self.server.relay.interrupt if self.path == '/v1/interrupt' else self.server.relay.respond_question if self.path == '/v1/question/respond' else self.server.relay.respond
-            self._reply(200, handler(value))
+            handler_entered = True
+            result = handler(value)
+            self._reply(200, result)
         except RelayError as error:
             flags = {key: True for key in ('no_dispatch', 'native_rejected', 'delivery_rejected') if getattr(error, key, False) is True} if worker_path else {}
             if worker_path and not worker_called:
                 flags.update(no_dispatch=True, delivery_rejected=True)
             self._reply(error.status, {'error': str(error), **flags})
         except (ValueError, UnicodeError, RecursionError):
-            self._reply(400, {'error': 'Invalid JSON or length', **({'no_dispatch': True, 'delivery_rejected': True} if worker_path and not worker_called else {})})
+            if handler_entered:
+                self._reply(504, {'error': 'Operation outcome is uncertain; inspect the original thread before retrying'})
+            else:
+                self._reply(400, {'error': 'Invalid JSON or length', **({'no_dispatch': True, 'delivery_rejected': True} if worker_path and not worker_called else {})})
+        except OSError:
+            self._reply(504 if handler_entered else 503, {'error':
+                'Operation outcome is uncertain; inspect the original thread before retrying' if handler_entered
+                else 'Relay request transport unavailable'})
 
 
 class RelayAdapter:
@@ -1021,6 +1096,30 @@ def load_current_plan(path, current):
     return plan
 
 
+def _package_engine_for_handle(kernel, handle):
+    """Resolve package identity from the same retained process handle."""
+    import ctypes
+    from ctypes import wintypes
+    kernel.GetPackageFullName.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.UINT), wintypes.LPWSTR]
+    kernel.GetPackagePathByFullName.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.UINT), wintypes.LPWSTR]
+    size = wintypes.UINT(0)
+    if kernel.GetPackageFullName(handle, ctypes.byref(size), None) != 122 or not 1 < size.value < 32768:
+        return None
+    name = ctypes.create_unicode_buffer(size.value)
+    if kernel.GetPackageFullName(handle, ctypes.byref(size), name) != 0:
+        return None
+    if not name.value.startswith('OpenAI.Codex_') or not name.value.endswith('__2p2nqsd0c76g0'):
+        return None
+    size = wintypes.UINT(0)
+    if kernel.GetPackagePathByFullName(name.value, ctypes.byref(size), None) != 122 or not 1 < size.value < 32768:
+        return None
+    root = ctypes.create_unicode_buffer(size.value)
+    if kernel.GetPackagePathByFullName(name.value, ctypes.byref(size), root) != 0:
+        return None
+    engine = Path(root.value) / 'app' / 'resources' / 'codex.exe'
+    return engine if engine.is_file() else None
+
+
 def package_engine_for_process(pid):
     """Resolve an OS-assigned Codex package; never infer identity from env text."""
     if os.name != 'nt':
@@ -1031,36 +1130,19 @@ def package_engine_for_process(pid):
     kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel.OpenProcess.restype = wintypes.HANDLE
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel.GetPackageFullName.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.UINT), wintypes.LPWSTR]
-    kernel.GetPackagePathByFullName.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.UINT), wintypes.LPWSTR]
     handle = kernel.OpenProcess(0x1000, False, pid)
     if not handle:
         return None
     try:
-        size = wintypes.UINT(0)
-        if kernel.GetPackageFullName(handle, ctypes.byref(size), None) != 122 or not 1 < size.value < 32768:
-            return None
-        name = ctypes.create_unicode_buffer(size.value)
-        if kernel.GetPackageFullName(handle, ctypes.byref(size), name) != 0:
-            return None
-        if not name.value.startswith('OpenAI.Codex_') or not name.value.endswith('__2p2nqsd0c76g0'):
-            return None
-        size = wintypes.UINT(0)
-        if kernel.GetPackagePathByFullName(name.value, ctypes.byref(size), None) != 122 or not 1 < size.value < 32768:
-            return None
-        root = ctypes.create_unicode_buffer(size.value)
-        if kernel.GetPackagePathByFullName(name.value, ctypes.byref(size), root) != 0:
-            return None
-        engine = Path(root.value) / 'app' / 'resources' / 'codex.exe'
-        return engine if engine.is_file() else None
+        return _package_engine_for_handle(kernel, handle)
     finally:
         kernel.CloseHandle(handle)
 
 
-def resolve_parent_engine():
-    """Handle a frozen bootloader ancestor without changing any process identity."""
+def _windows_parent_map():
+    """Read an OS process snapshot; no executable arguments or private context."""
     if os.name != 'nt':
-        return None
+        return {}
     import ctypes
     from ctypes import wintypes
     class Entry(ctypes.Structure):
@@ -1077,7 +1159,7 @@ def resolve_parent_engine():
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
     if snapshot == ctypes.c_void_p(-1).value:
-        return None
+        return {}
     parents = {}
     try:
         entry = Entry()
@@ -1088,6 +1170,12 @@ def resolve_parent_engine():
             more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         kernel.CloseHandle(snapshot)
+    return parents
+
+
+def resolve_parent_engine():
+    """Handle a frozen bootloader ancestor without changing any process identity."""
+    parents = _windows_parent_map()
     pid = os.getpid()
     # Frozen bootloaders, Python venv launchers and a shell can add several
     # legitimate ancestors. Still resolve only an OS-assigned signed package.
@@ -1099,6 +1187,149 @@ def resolve_parent_engine():
         if engine:
             return engine
     return None
+
+
+class DesktopLifetimeOwner:
+    """Retained OS handle identifies one creation, even after PID reuse.
+
+    Only a verified Desktop ancestor constructs this in production. Tests may
+    inject an isolated probe; unknown results always preserve the same child.
+    """
+    def __init__(self, pid, created, path, probe, close):
+        self.pid, self.created, self.path = pid, created, str(path)
+        self._probe, self._close = probe, close
+
+    def alive(self):
+        try:
+            value = self._probe()
+            return value if value is True or value is False else None
+        except (OSError, ValueError):
+            return None
+
+    def close(self):
+        close, self._close = self._close, lambda: None
+        close()
+
+
+def _desktop_ancestor(parents, start_pid, inspect):
+    """Use outermost verified Desktop, beyond bootloader/packaged utility hosts."""
+    pid, previous_creation, visited, selected = start_pid, None, set(), None
+    for _ in range(16):
+        if not pid:
+            return selected
+        if pid in visited:
+            if selected:
+                selected.close()
+            return None
+        visited.add(pid)
+        # Each inspected record owns a retained handle until closed/returned.
+        try:
+            record = inspect(pid)
+        except (OSError, ValueError, TypeError, AttributeError):
+            record = None
+        if record is None:
+            if selected:
+                selected.close()
+            return None  # Do not mistake an unverified utility for Desktop.
+        keep = False
+        try:
+            if previous_creation is not None and record.created > previous_creation:
+                if selected:
+                    selected.close()
+                return None  # Unverifiable ancestry: do not monitor or kill.
+            if pid != start_pid and getattr(record, 'desktop_verified', False):
+                if selected:
+                    if os.path.normcase(record.path) != os.path.normcase(selected.path):
+                        selected.close()
+                        return None
+                    selected.close()
+                selected, keep = record, True
+            elif selected:
+                if Path(record.path).name.lower() == 'chatgpt.exe':
+                    selected.close()
+                    return None  # Package verification failed on a possible main host.
+                return selected  # Verified outermost package host reached its external launcher.
+            previous_creation = record.created
+        finally:
+            if not keep:
+                record.close()
+        pid = parents.get(pid)
+    if selected:
+        selected.close()
+    return None  # Traversal bound exhausted; no verified root relationship.
+
+
+def capture_desktop_owner():
+    """Capture true packaged ChatGPT.exe ancestor; no PID-only liveness test."""
+    if os.name != 'nt':
+        return None
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.FILETIME),
+                                     ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME)]
+    kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+
+    def inspect(pid):
+        handle = kernel.OpenProcess(0x00101000, False, pid)  # query-limited + synchronize
+        if not handle:
+            return None
+        retained = False
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not kernel.GetProcessTimes(handle, *(ctypes.byref(value) for value in times)):
+                return None
+            created = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+            length = wintypes.DWORD(32768)
+            path = ctypes.create_unicode_buffer(length.value)
+            if not kernel.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(length)):
+                return None
+            engine = _package_engine_for_handle(kernel, handle) if Path(path.value).name.lower() == 'chatgpt.exe' else None
+            def probe():
+                wait = kernel.WaitForSingleObject(handle, 0)
+                return False if wait == 0 else True if wait == 258 else None
+            record = DesktopLifetimeOwner(pid, created, path.value, probe, lambda: kernel.CloseHandle(handle))
+            record.desktop_verified = (engine is not None and
+                os.path.normcase(os.path.abspath(path.value)) == os.path.normcase(str(engine.parent.parent / 'ChatGPT.exe')))
+            retained = True
+            return record
+        finally:
+            if not retained:
+                kernel.CloseHandle(handle)
+    try:
+        return _desktop_ancestor(_windows_parent_map(), os.getpid(), inspect)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None  # Optional cleanup must never prevent original launch.
+
+
+def monitor_desktop_owner(owner, child, stop, *, interval=1.0, grace=5.0, exited=None):
+    """After confirmed Desktop death, stop only this run_relay's own child."""
+    try:
+        while not stop.wait(interval):
+            if child.poll() is not None:
+                return
+            if owner.alive() is not False:
+                continue
+            if exited:
+                try: exited()
+                except (OSError, ValueError): pass
+            try: child.stdin.close()
+            except (OSError, ValueError): pass
+            try:
+                child.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                # Popen retains its own Windows process handle; never reopen a
+                # numeric PID or terminate the owner/bootloader/another engine.
+                if child.poll() is None:
+                    try: child.terminate()
+                    except OSError: pass
+            return
+    finally:
+        owner.close()
 
 
 def desktop_mcp_launch_args(arguments, engine, codex_home):
@@ -1131,15 +1362,20 @@ def desktop_mcp_launch_args(arguments, engine, codex_home):
     return result
 
 
-def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True, activation_reason=None, *, worker_events=False):
+def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True, activation_reason=None, *, worker_events=False, desktop_owner=None):
     """Launch exactly one provided engine; caller has already checked the plan."""
     # A blocked BufferedReader daemon can abort Python finalization if the core
     # exits before Desktop closes stdin. Raw IO has no such buffered-reader lock.
     stdin = stdin or getattr(sys.stdin.buffer, 'raw', sys.stdin.buffer)
     stdout = stdout or sys.stdout.buffer
-    child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=None, env=env, bufsize=0,
-                             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    try:
+        child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=None, env=env, bufsize=0,
+                                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    except BaseException:
+        if desktop_owner:
+            desktop_owner.close()
+        raise
     write_lock = threading.RLock()
 
     def write(raw):
@@ -1152,9 +1388,13 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True,
     serving = None
     registered = False
     registry = Path(registry) if registry else None
+    owner = {'schemaVersion': 1, 'epoch': relay.epoch, 'pid': os.getpid(), 'enginePid': child.pid}
+    owner_stop = threading.Event()
+    owner_monitor = None
     def runtime_status(state):
         if not getattr(sys, 'frozen', False) or registry is None:
             return
+        publish_instance_status(registry, owner, state)
         publish_runtime_status(registry, {'version': 1, 'pid': os.getpid(), 'enginePid': child.pid,
                                'engine': str(command[0]), 'epoch': relay.epoch, 'state': state, 'at': time.time()})
     # Sidecar failures degrade the SAME child's native transport, never start a
@@ -1164,22 +1404,29 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True,
             raise OSError('Native passthrough selected')
         server = RelayHTTP(relay, token)
         registry.parent.mkdir(parents=True, exist_ok=True)
-        publish_registry(registry, {'schemaVersion': 1, 'epoch': relay.epoch, 'pid': os.getpid(),
-                                    'enginePid': child.pid, 'url': server.origin, 'token': token})
+        publish_registry(registry, {**owner, 'url': server.origin, 'token': token})
         registered = True
         serving = threading.Thread(target=server.serve_forever, daemon=True)
         serving.start()
         runtime_status('active')
-    except OSError:
+    except OSError as error:
+        if isinstance(error, RegistryConflictError):
+            activation_reason = 'registration_conflict'
         mirror = False
         if server:
             server.server_close()
         server = None
         if registered:
-            registry.unlink(missing_ok=True)
+            release_registry(registry, owner)
             registered = False
     if not mirror:
-        runtime_status('incompatible' if activation_reason == 'incompatible' else 'unavailable')
+        runtime_status(activation_reason if activation_reason in {'incompatible', 'registration_conflict'} else 'unavailable')
+
+    if desktop_owner is not None:
+        owner_monitor = threading.Thread(target=monitor_desktop_owner,
+            args=(desktop_owner, child, owner_stop),
+            kwargs={'exited': lambda: runtime_status('desktop_exited')}, daemon=True)
+        owner_monitor.start()
 
     def inbound():
         try:
@@ -1195,6 +1442,7 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True,
         except (OSError, ValueError):
             pass
         finally:
+            relay.transport_closed()
             try:
                 child.stdin.close()
             except OSError:
@@ -1215,6 +1463,7 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True,
         pump(child.stdout, outgoing)
         return child.wait(timeout=5)
     finally:
+        owner_stop.set()
         with relay.lock:
             relay.alive = False
             relay.pending.clear()
@@ -1228,7 +1477,9 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True,
             child.wait(timeout=5)
         child.stdout.close()
         if registered:
-            registry.unlink(missing_ok=True)
+            release_registry(registry, owner)
+        if owner_monitor:
+            owner_monitor.join(timeout=7)
 
 
 def main(arguments=None):
@@ -1292,7 +1543,8 @@ def main(arguments=None):
             original = desktop_mcp_launch_args(
                 original, engine, os.environ.get('CODEX_HOME') or Path.home() / '.codex')
         return run_relay([str(engine), *original], plan.get('registry', folder / 'active.json'),
-                         mirror=mirror, activation_reason=activation_reason, worker_events=worker_events)
+                         mirror=mirror, activation_reason=activation_reason, worker_events=worker_events,
+                         desktop_owner=capture_desktop_owner() if getattr(sys, 'frozen', False) else None)
     except (RelayError, OSError, ValueError, KeyError) as error:
         if sys.stderr:
             print('Desktop relay: ' + str(error), file=sys.stderr)

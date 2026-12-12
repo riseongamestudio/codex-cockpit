@@ -29,8 +29,8 @@ class ControlError(Exception):
         self.status = status
 
 
-MAX_INPUT_IMAGES = 4
 MAX_INPUT_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_NATIVE_FRAME_BYTES = 8 * 1024 * 1024
 _IMAGE_PREFIXES = {
     'image/png': b'\x89PNG\r\n\x1a\n',
     'image/jpeg': b'\xff\xd8\xff',
@@ -43,8 +43,8 @@ def _input_images(value):
     """Validate Cockdex image data before putting it on the native turn wire."""
     if value is None:
         return []
-    if not isinstance(value, list) or len(value) > MAX_INPUT_IMAGES:
-        raise ControlError('Số ảnh đính kèm không hợp lệ', 400)
+    if not isinstance(value, list):
+        raise ControlError('Danh sách ảnh đính kèm không hợp lệ', 400)
     result = []
     for image in value:
         if not isinstance(image, str) or len(image) > 4 * 1024 * 1024:
@@ -724,6 +724,8 @@ class AppServer:
 
     def send(self, message):
         data = (json.dumps(message, ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
+        if len(data) > MAX_NATIVE_FRAME_BYTES:
+            raise ControlError('Tổng dữ liệu vượt giới hạn truyền của kết nối Codex; chưa gửi nội dung nào', 413)
         with self.write_lock:
             if self.process.poll() is not None:
                 raise ControlError("Mất kết nối Codex", 503)
@@ -982,7 +984,7 @@ class Controller:
                     elif kind == 'userMessage':
                         value = '\n'.join(c.get('text', '') for c in item.get('content', []) if c.get('type') == 'text')
                         images = [c['url'] for c in item.get('content', []) if c.get('type') == 'image'
-                                  and isinstance(c.get('url'), str) and c['url'].startswith('data:image/')][:MAX_INPUT_IMAGES]
+                                  and isinstance(c.get('url'), str) and c['url'].startswith('data:image/')]
                         # Item events can arrive before the turn/start RPC result
                         # and can be interleaved with tool events.
                         provisional = next((m for m in reversed(thread['messages'])
@@ -1234,7 +1236,7 @@ class Controller:
                 elif kind == 'userMessage':
                     value = '\n'.join(c.get('text', '') for c in item.get('content', []) if c.get('type') == 'text')
                     images = [c['url'] for c in item.get('content', []) if c.get('type') == 'image'
-                              and isinstance(c.get('url'), str) and c['url'].startswith('data:image/')][:MAX_INPUT_IMAGES]
+                              and isinstance(c.get('url'), str) and c['url'].startswith('data:image/')]
                     self._message(thread, item.get('id', ''), 'user', value, images=images)
 
     def respond(self, body):

@@ -104,7 +104,6 @@ with tempfile.TemporaryDirectory(prefix='cockdex-parent-attachments-') as tempor
     assert not preparations
     native.flags['image_input'] = True
     reject(gateway, command(images=['file:///private/image.png'], attachments=[upload['id']]), 400)
-    reject(gateway, command(images=[IMAGE] * 5), 400)
     assert not preparations
 
     sent = command(images=[IMAGE], attachments=[upload['id']])
@@ -125,15 +124,17 @@ with tempfile.TemporaryDirectory(prefix='cockdex-parent-attachments-') as tempor
 
     image_only = gateway.perform(command(text='', images=[IMAGE]))
     assert image_only['parent_thread_id'] == MAIN and native.messages[-1]['images'] == [IMAGE]
+    image_batch = [IMAGE] * 9
+    gateway.perform(command(text='', images=image_batch))
+    assert native.messages[-1]['images'] == image_batch, 'The complete image batch reaches only the verified parent'
     file_only = gateway.perform(command(text='', attachments=[upload['id']]))
     assert file_only['parent_thread_id'] == MAIN
     root_file = store.upload({'thread_id': MAIN, 'name': 'Other.txt', 'data': base64.b64encode(b'not child scoped').decode()})
     reject(gateway, command(attachments=[root_file['id']]), 409)
     reject(gateway, command(attachments=[str(folder / 'private.txt')]), 400)
-    reject(gateway, command(attachments=[upload['id']] * 9), 400)
-    eight = [store.upload({'thread_id': CHILD, 'name': 'file-' + str(n) + '.txt', 'data': base64.b64encode(str(n).encode()).decode()}) for n in range(8)]
-    gateway.perform(command(attachments=[item['id'] for item in eight]))
-    assert all('## ' + item['name'] + ': ' in native.messages[-1]['text'] for item in eight)
+    file_batch = [store.upload({'thread_id': CHILD, 'name': 'file-' + str(n) + '.txt', 'data': base64.b64encode(str(n).encode()).decode()}) for n in range(13)]
+    gateway.perform(command(attachments=[item['id'] for item in file_batch]))
+    assert all('## ' + item['name'] + ': ' in native.messages[-1]['text'] for item in file_batch)
     assert MAX_FILE_BYTES == 20 * 1024 * 1024
     try:
         store.upload({'thread_id': CHILD, 'name': 'oversized.bin', 'data': base64.b64encode(b'x' * (MAX_FILE_BYTES + 1)).decode()})

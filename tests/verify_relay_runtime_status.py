@@ -58,4 +58,7 @@ with tempfile.TemporaryDirectory(prefix='cockdex-status-passthrough-') as folder
     assert out.getvalue()==raw,'Owner collision must retain exact native child passthrough'
     assert status.read_bytes()==before,'Frozen owner-collision fallback replaced working owner status'
     assert json.loads(registry.read_text())==owner
+    own_status=json.loads((root/('instance-'+str(os.getpid())+'.json')).read_text())
+    assert own_status['state']=='registration_conflict'
+    assert set(own_status)=={'version','pid','enginePid','epoch','state','at'}
 print('PASS owner-bound runtime diagnostics: live owner/probe isolation, engine+epoch match, old singleton reader rejection, failed/dead owner handling, malformed registry and temp cleanup')
