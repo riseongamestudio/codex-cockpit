@@ -1,6 +1,6 @@
 # Cockdex 0.1.23 verification
 
-Installed candidate, not yet a published release. The overall goal remains
+Release0.1.23 is public and installed on PC. The overall goal remains
 active. This record separates component fixtures, native runtime and remaining
 checks; older dated audits are historical, and CURRENT-WORK.md is authoritative.
 
@@ -104,6 +104,9 @@ Do not claim that Codex's native sender chip can be renamed by Cockdex, that eve
 native approval type has actual phone-to-original-decision coverage, or that a
 local packet fixture proves a physical hotspot topology. Archived-session
 transition and current tray feedback timing still need bounded actual evidence.
-Public updater/hash readback remains pending publication. A read-only observation
+Public APK download/hash and updater readback passed: Android016/020/021/022
+see023, Android023 and Windows023 report current; prior022 hashes unchanged.
+Public source86a8fcc, ZIP19da2666… and APK06b4d396… match local final artifacts.
+work/release023/live-updater.json. A read-only observation
 of an already archived native session found no target warning and no live card;
 this snapshot does not prove the original archive transition or its absence cause.

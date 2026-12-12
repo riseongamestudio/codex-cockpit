@@ -2,10 +2,10 @@
 
 ## Current continuation checkpoint
 
-Public release is022; integrated023 is installed on PC and debug Android023/code24
+Public release is023/source86a8fcc;023 is installed on PC and debug Android023/code24
 on owned emulator5558. Signed023/code24 release assembly/lint/certificate passed,
 APK06b4d396b26a5ce5b986f5d4f0fdce7783e9a50828869d4aeb5eaeb4654ec540.
-All initial Windows smokes/install,92Python and31JS passed. No Codex restart needed.
+Final Windows smokes/install,93Python and32JS passed. No Codex restart needed.
 
 Actual023 proof now includes23 Explorer-copied files pasted/sent in installed app
 to one original root user message, exact bytes; parent child Send→root followup→
@@ -35,20 +35,24 @@ Final023 source fixes completed: sender froze delayed-ack control.js f504d5ca…
 test and full32JS passed. worker_gateway_adapter completed the reviewed
 oversized terminal-record fix in server.py/tests: real FishSort call279d39a5…
 completed in3.5s but its2,180,886-byte output was skipped, retaining a false active
-label. Bounded validated header/body/trailer scanning must preserve limits,
-partialEOF/compaction and reject malformed/duplicate metadata; targeted old
-skipped+pending cache invalidation needed. Independent review passed; exact server.py SHA8171f6b6….
+label. Bounded validated header/body/trailer scanning preserves limits, partialEOF and
+compaction, rejects malformed/duplicate metadata, and invalidates only affected
+legacy skipped+pending caches. Independent review passed; exact server.py SHA8171f6b6….
 No current device/production job. Final93Python,32JS and Windows smokes passed.
 
 Finalmain2821988f… installed successfully. Actual FishSort375MB replay completed: data_ready=true, pending_calls=[] while
 legitimately running other work; work/023-final-installed-readback.json. work/rebuild-main-023.ps1 preserves worker/helper binaries.
-Refresh final docs/README into bundle and recompress ZIP before release. work/install-023.py supports
-authenticated --quit, excludes active relay, skips identical EXEs (peer CLI may
-run), verifies registry/computer identity. Backup023 was removed and can be newly
-created by that script; remove again after verification. Actual FishSort pending call/cache cleared; exact full-call HTTP200 confirms
-done=true/pending=false and explicit omitted output.  Final source/docs commit + immutable public023 release,
-download/hash/updater verification; existing releases stay immutable. Exclude
-generated pet-headless-profile.json/session-cache-benchmark.json. Overall goal ACTIVE.
+Final docs/README were copied into the immutable023 release ZIP. Its SHA256 is
+19da26664bd599c3eafd2cd7d6d177bcf8e727eef35de96f2d7e54f3c8c8d5a8.
+The public APK was downloaded again and matched the signed local digest. Actual
+installed updater offers023 for Android016/020/021/022 and latest for023; PC023
+also reports latest. Previous022 asset hashes remain unchanged. Evidence:
+work/release023/{artifacts,github-release,live-updater}.json. Actual full-call
+HTTP200 confirms the old FishSort tool done=true/pending=false with omitted output.
+Exact obsolete install backups are removed; work/final-install-backup-cleanup-023.json.
+Main and ABook received final public runbook/artifact paths; no peer HOLD remains.
+Release source is86a8fcc; this current checkpoint refresh is a later docs-only
+commit. Existing release artifacts stay immutable. Overall goal ACTIVE.
 
 Remaining limits: native Codex Claude sender-chip API unsupported; not every
 original native approval type proven; physical hotspot/multicast topology not
