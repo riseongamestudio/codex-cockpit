@@ -25,7 +25,9 @@ def choices(request):
             label = option.get('label') if isinstance(option, dict) else option
             if isinstance(label, str) and label:
                 add('option-' + str(index), label, {'answers': {question['id']: {'answers': [label]}}})
-        if len(result) < 3:
+        allow_reply = (not question.get('options') or question.get('isOther') is True
+                       or transport in {'desktop-async-relay', 'cockdex-human-input'})
+        if len(result) < 3 and allow_reply:
             add('reply', 'Trả lời', reply=True)
         if len(result) < 3:
             add('skip', 'Bỏ qua', {'answers': {}})

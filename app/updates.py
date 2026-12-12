@@ -10,13 +10,13 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
-CURRENT_VERSION = '0.1.20'
+CURRENT_VERSION = '0.1.21'
 REPOSITORY = 'riseongamestudio/Cockdex'
 API_URL = 'https://api.github.com/repos/' + REPOSITORY + '/releases?per_page=20'
 ASSETS = {'windows_url': 'Cockdex-windows-x64.zip', 'android_url': 'Cockdex-android.apk'}
 LEGACY_ASSETS = {'windows_url': 'CodexCockpit-windows-x64.zip', 'android_url': 'CodexCockpit-android.apk'}
 _SEMVER = re.compile(r'v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z')
-_ANDROID_VERSION = re.compile(r'(?:Cockdex|CodexCockpit)Android/(\d+\.\d+\.\d+)(?=\s|$)')
+_ANDROID_VERSION = re.compile(r'(?:Cockdex|CodexCockpit)Android/(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?=\s|$)')
 
 
 def client_update_status(state, user_agent=''):
@@ -30,6 +30,9 @@ def client_update_status(state, user_agent=''):
     match = _ANDROID_VERSION.search(user_agent[:8192]) if isinstance(user_agent, str) else None
     if match and version(match[1]) is not None:
         result['current'] = match[1]
+        if 'android_latest' in result:
+            result['latest'] = result['android_latest']
+            result['release_url'] = result.get('android_release_url')
         latest = version(result.get('latest'))
         result['available'] = bool(latest and latest > version(match[1]) and result.get('android_url'))
         result['platform'] = 'android'
@@ -96,9 +99,19 @@ def release_info(releases, current=CURRENT_VERSION):
             legacy = LEGACY_ASSETS[key]
             result[key] = allowed_url(links.get(name), base + name) or allowed_url(links.get(legacy), base + legacy)
         candidates.append((parsed, result))
-    if not candidates:
-        return {'latest': None, 'release_url': None, 'windows_url': None, 'android_url': None}
-    return max(candidates, key=lambda candidate: candidate[0])[1]
+    # A release may be uploaded for only one platform. Select independently so
+    # a newer Windows release cannot hide the latest usable Android package.
+    result = {'latest': None, 'release_url': None}
+    for platform in ('windows', 'android'):
+        key = platform + '_url'
+        compatible = [candidate for candidate in candidates if candidate[1][key]]
+        selected = max(compatible, key=lambda candidate: candidate[0])[1] if compatible else {}
+        result[key] = selected.get(key)
+        result[platform + '_latest'] = selected.get('latest')
+        result[platform + '_release_url'] = selected.get('release_url')
+    result['latest'] = result['windows_latest']
+    result['release_url'] = result['windows_release_url']
+    return result
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -133,6 +146,7 @@ class UpdateChecker:
         self.result = {'current': current, 'latest': None, 'available': False, 'checking': False,
                        'last_checked': None, 'error': '', 'release_url': None,
                        'windows_url': None, 'android_url': None}
+        self.result.update(release_info([], current))
         self._restore()
 
     def _restore(self):
@@ -144,18 +158,40 @@ class UpdateChecker:
                 return
             data = json.loads(path.read_text(encoding='utf-8'))
             checked = data.get('last_checked')
-            if (data.get('version') != 1 or isinstance(checked, bool) or not isinstance(checked, (int, float))
+            if (data.get('version') not in (1, 2) or isinstance(checked, bool) or not isinstance(checked, (int, float))
                     or not math.isfinite(checked) or not 0 <= checked <= self.clock() + 60):
                 return
-            cached = data.get('release')
-            if not isinstance(cached, dict):
-                return
-            selected = release_info([cached], self.current) if cached else release_info([], self.current)
+            if data['version'] == 1:
+                cached = data.get('release')
+                if not isinstance(cached, dict):
+                    return
+                # The old writer used canonical names even for validated legacy
+                # URLs. Repair only that exact same-platform fixed-repo pairing.
+                assets = cached.get('assets')
+                tag = cached.get('tag_name')
+                if isinstance(assets, list) and isinstance(tag, str):
+                    repaired = []
+                    for asset in assets:
+                        if isinstance(asset, dict):
+                            asset = dict(asset)
+                            for key, name in ASSETS.items():
+                                legacy = LEGACY_ASSETS[key]
+                                path = '/' + REPOSITORY + '/releases/download/' + tag + '/' + legacy
+                                if asset.get('name') == name and allowed_url(asset.get('browser_download_url'), path):
+                                    asset['name'] = legacy
+                        repaired.append(asset)
+                    cached = {**cached, 'assets': repaired}
+                cached = [cached] if cached else []
+            else:
+                cached = data.get('releases')
+                if not isinstance(cached, list) or len(cached) > 2:
+                    return
+            selected = release_info(cached, self.current)
             self.result.update(selected, last_checked=checked)
             if data.get('failed') is True:
                 self.result['error'] = 'Chưa kiểm tra được cập nhật. Thử lại sau.'
             self.result['available'] = bool(selected['latest'] and version(selected['latest']) > version(self.current)
-                                            and (selected['windows_url'] or selected['android_url']))
+                                            and selected['windows_url'])
             self._attempted_at = checked
         except (OSError, ValueError, TypeError, AttributeError):
             pass
@@ -184,7 +220,7 @@ class UpdateChecker:
             if selected is not None:
                 self.result.update(selected)
                 self.result['available'] = bool(selected['latest'] and version(selected['latest']) > version(self.current)
-                                                and (selected['windows_url'] or selected['android_url']))
+                                                and selected['windows_url'])
             self.result.update(checking=False, last_checked=self.clock(), error=error)
             self._save()
 
@@ -196,14 +232,21 @@ class UpdateChecker:
             self.folder.mkdir(parents=True, exist_ok=True)
             # Persist only the validated GitHub release projection, never HTML,
             # API headers, environment credentials, or an installer executable.
-            tag = self.result['release_url'].rsplit('/', 1)[-1] if self.result['release_url'] else None
-            release = {'tag_name': tag, 'html_url': self.result['release_url'], 'assets': [
-                {'name': name, 'browser_download_url': self.result[key]}
-                for key, name in ASSETS.items() if self.result[key]]} if tag else {}
+            releases = {}
+            for platform in ('windows', 'android'):
+                release_url = self.result.get(platform + '_release_url')
+                download_url = self.result.get(platform + '_url')
+                if not release_url or not download_url:
+                    continue
+                tag = release_url.rsplit('/', 1)[-1]
+                release = releases.setdefault(release_url, {'tag_name': tag, 'html_url': release_url, 'assets': []})
+                # Keep the validated filename, including older branded assets.
+                release['assets'].append({'name': urlsplit(download_url).path.rsplit('/', 1)[-1],
+                                          'browser_download_url': download_url})
             with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.folder,
                                              prefix='.update-', suffix='.tmp', delete=False) as output:
                 temporary = output.name
-                json.dump({'version': 1, 'last_checked': self.result['last_checked'], 'release': release,
+                json.dump({'version': 2, 'last_checked': self.result['last_checked'], 'releases': list(releases.values()),
                            'failed': bool(self.result['error'])},
                           output, separators=(',', ':'), allow_nan=False)
                 output.flush()

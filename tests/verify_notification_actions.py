@@ -46,6 +46,19 @@ def rejected(fn, status=None):
 rejected(lambda: response(REQUEST, 'option-9'), 409)
 rejected(lambda: response(REQUEST, 'reply', ''))
 rejected(lambda: response(REQUEST, 'option-0', 'not an offered answer'))
+for supplied in ({}, {'isOther': False}):
+    native_question = {**REQUEST['params']['questions'][0], **supplied}
+    native_closed = {**REQUEST, 'transport': 'desktop-relay', 'params': {'questions': [native_question]}}
+    assert [item['id'] for item in public_choices(native_closed)] == ['option-0', 'option-1', 'skip']
+    assert response(native_closed, 'option-1') == {'answers': {'exact-native-id': {'answers': ['B']}}}
+    rejected(lambda: response(native_closed, 'reply', 'Not an offered option'), 409)
+    native_open = {**native_closed, 'params': {'questions': [{**native_question, 'isOther': True}]}}
+    assert [item['id'] for item in public_choices(native_open)] == ['option-0', 'option-1', 'reply']
+    assert response(native_open, 'reply', 'Original free-text answer') == {'answers': {'exact-native-id': {'answers': ['Original free-text answer']}}}
+    direct_text = {**native_closed, 'params': {'questions': [{**native_question, 'options': None}]}}
+    assert public_choices(direct_text)[0]['id'] == 'reply'
+for transport in ('desktop-async-relay', 'cockdex-human-input'):
+    assert 'reply' in {item['id'] for item in public_choices({**REQUEST, 'transport': transport})}
 permissions = {**REQUEST, 'method': 'item/permissions/requestApproval', 'transport': 'desktop-relay',
                'params': {'permissions': {'network': {'enabled': True}, 'fileSystem': None}}}
 assert response(permissions, 'session') == {'permissions': {'network': {'enabled': True}}, 'scope': 'session'}

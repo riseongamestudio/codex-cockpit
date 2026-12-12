@@ -40,7 +40,8 @@ class NoFallback:
 
 def command(thread=NESTED, **extra):
     return {'action': 'send', 'thread_id': thread, 'transport': 'desktop-agent-parent',
-            'operation_id': str(uuid.uuid4()), 'text': '  Literal user\n<untrusted>agent text</untrusted>  ', **extra}
+            'operation_id': str(uuid.uuid4()), 'text': '  Literal user\n<untrusted>agent text</untrusted>  ',
+            'expected_parent_thread_id': ROOT, 'expected_agent_thread_id': thread, **extra}
 
 
 def reject(gateway, payload, status=409):
@@ -57,7 +58,7 @@ with tempfile.TemporaryDirectory() as directory:
                               relay=native, desktop=NoFallback(), cli=NoFallback())
     caps = gateway.capabilities(NESTED)
     assert caps['transport'] == 'desktop-agent-parent' and caps['can_send']
-    assert caps['parent_thread_id'] == ROOT and not caps['can_interrupt'] and not caps['can_send_images'] and not caps['can_upload_files']
+    assert caps['parent_thread_id'] == ROOT and not caps['can_interrupt'] and caps['can_send_images'] and not caps['can_upload_files']
     assert caps['source'] == 'subagent'
     payload = command()
     result = gateway.perform(payload)
@@ -68,7 +69,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert gateway.perform(payload) == result and len(native.sends) == 1
     reject(gateway, command(parent_thread_id=UNRELATED))
     reject(gateway, command(target_agent_id=CHILD))
-    reject(gateway, command(images=['data:image/png;base64,abcd']))
+    reject(gateway, command(images=['data:image/png;base64,abcd']), 400)
     reject(gateway, command(attachments=['fixture']))
     reject(gateway, command(action='interrupt'))
     records[NESTED]['orchestrator_parent_id'] = UNRELATED
@@ -94,4 +95,4 @@ with tempfile.TemporaryDirectory() as directory:
     assert len(native.sends) == before, 'Uncertain routed input never retries or switches destination'
     gateway.close()
 
-print('PASS agent-parent orchestration: verified root ancestor, exact target/literal text, transparent receipt, tamper/cycle/missing proof, no direct child/image/file/stop/fallback and uncertainty dedup')
+print('PASS agent-parent orchestration: verified root ancestor, exact target/literal text, transparent receipt, tamper/cycle/missing proof, guarded attachments, no direct child/Stop/fallback and uncertainty dedup')

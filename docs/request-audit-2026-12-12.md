@@ -278,8 +278,28 @@ historical rows remain evidence of their own measured versions.
 | ID | Request | Current result and limit |
 |---|---|---|
 | G26 | Phone image/file buttons do nothing; Check Updates incorrectly says latest | Actual OPPO was016, which lacks native picker. Signed020/code21 is now on GitHub with matching source and checksums. Installed PC API additionally projects Android availability for old loaded pages. Human retried and confirmed new version installed. No direct OPPO post-update version/pairing/push readback. work/release020/published.json and work/update-compat/runtime.json. |
-| G27 | View agents in a chat and operate them | Installed Agent panel and old child transcript navigation verified. Native v2 rejects direct child input; explicit text-only parent route identifies the real parent and confirms parent admission only. Direct Stop/attachments disabled there. Live parent-route send has not been verified. work/release020-installed-agent-runtime.json. |
+| G27 | View agents in a chat and operate them | Installed Agent panel and old child transcript navigation verified. Native v2 rejects direct child input; explicit parent route identifies the real parent and confirms parent admission only. Installed021 route now supports images/files with exact ancestry assertions and child-scoped upload validation. Actual root parent admitted a usable native icon and byte-verified file; child execution is not claimed. Direct child Stop stays disabled. work/release020-installed-agent-runtime.json. |
 | G28 | Show incoming cross-chat messages | Exact native output/mirror parsing, safe full-envelope handling, stable IDs, bounded old-cache projection and lazy full text installed. Actual original Planka and Main messages visible. Transport labels do not prove a human/Claude author. |
 | G29 | Fish Sort remains running after completion | Orphan serial turn/cache state fixed, tests and installed idle state verified. Later actual Fish Sort work may legitimately become active again. work/latest-installed-runtime-020.json. |
-| G30 | Name the source chat; fold long incoming messages | Installed exact UUID title lookup, rename refresh, source link and default3-line preview. Actual original Main message:76.5px collapsed vs446.25px expanded in narrow Windows WebView; exact Main link and Back verified. Actual Android native tap and DOM also expand, but native compositor screenshot stalled; emulator GPU diagnosis remains separate. work/named-incoming-runtime.json. |
+| G30 | Name the source chat; fold long incoming messages | Installed exact UUID title lookup, rename refresh, source link and default3-line preview. Actual original Main message:76.5px collapsed vs446.25px expanded in narrow Windows WebView; exact Main link and Back verified. Actual Android native tap/DOM and later pristine native screenshots also expand. CDP attachment can blank the emulator framebuffer; no product paint/GPU workaround ships. work/named-incoming-runtime.json. |
 | G31 | Official workerCLI reports into existing Main, including wake after final | Opt-in registered gateway candidate committed0e05861, WAL/idempotency/uncertainty and bounded read-only reconciliation reviewed. Frozen helper and fresh-venv client tests pass; actual isolated2770 engine proves idle start/active queue/persistence. Live Main pilot NOT run. Main is NOT READY for restart; Fish Sort is checkpointed. Never borrow contextThreadId or treat worker reports as new authority. docs/worker-gateway-cli.md. |
+
+## Current 0.1.21 continuation
+
+- G32: phone native clipboard/IME image paste and keyboard-height inline photo
+  gallery are under actual emulator QA. Browser receiver bounds, busy state and
+  picker chat binding pass focused tests; do not claim Android gallery complete
+  before its native gesture test passes.
+- G33: consistent Agent/Hẹn giờ/Yêu cầu Codex toolbar, one panel, removal of the
+  header New control and API-history relocation implemented and installed.
+  Actual source WebView411/900, real request paging and Back pass.
+- G34: raw automation request AND assistant response XML fixed and installed.
+  Original ABook records pass source projection and installed session/history
+  API checks; an owned native Windows WebView shows the original answer cleanly.
+- Independent platform update selection/SemVer/cache/old-page fixes pass.
+  Android021/public release is pending final native QA and signed packaging.
+- Main briefly sent READY and then explicitly superseded it with NOT_READY.
+  Latest state always wins: no candidate activation or Codex restart. The
+  bounded future coordination/rollback/pilot plan is worker-pilot-2026-12-12.md.
+
+Current evidence and remaining limits: validation-021.md.

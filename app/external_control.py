@@ -6,7 +6,7 @@ from pathlib import Path
 import threading
 import time
 
-from control import ControlError, identifier, text
+from control import ControlError, identifier, text, _input_images
 from external_desktop import DesktopAdapter, DesktopError
 from external_cli import ExternalCliController
 from desktop_relay import RelayAdapter, RelayError, validate_response
@@ -17,7 +17,8 @@ from human_input import TRANSPORT as HUMAN_TRANSPORT
 
 class ExternalControl:
     def __init__(self, folder, root, executable, metadata, notifier=None, desktop=None, cli=None, relay=None,
-                 question_reader=None, permission_hook=None, human_input=None, completion_reader=None):
+                 question_reader=None, permission_hook=None, human_input=None, completion_reader=None,
+                 attachment_preparer=None):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.metadata = metadata
@@ -28,6 +29,7 @@ class ExternalControl:
         self.permission_hook = permission_hook
         self.human_input = human_input
         self.completion_reader = completion_reader
+        self.attachment_preparer = attachment_preparer
         self.started_at = time.time()
         self.completed_seen = set()
         self.notifier = notifier
@@ -95,9 +97,13 @@ class ExternalControl:
             try:
                 _, parent_id, parent = self._agent_parent(thread_id)
                 features = self.relay.features()
+                if not isinstance(features, dict):
+                    raise RelayError('Chưa xác minh được khả năng nhận tin của chat cha.', 409)
+                ready = features.get('alive') is True and features.get('human_messages') is True
                 value.update(parent_thread_id=parent_id, parent_title=parent.get('title', ''),
-                             can_send=bool(features.get('alive') and features.get('human_messages')),
-                             reason='Yêu cầu được gửi tới chat cha để chuyển cho agent' if features.get('alive') and features.get('human_messages') else
+                             can_send=ready, can_send_images=ready and features.get('image_input') is True,
+                             can_upload_files=ready and callable(self.attachment_preparer),
+                             reason='Yêu cầu được gửi tới chat cha để chuyển cho agent' if ready else
                              'Chat cha chưa có kết nối gửi tin gốc; yêu cầu chưa được gửi.')
             except (ControlError, RelayError) as error:
                 value['reason'] = str(error)
@@ -292,27 +298,51 @@ class ExternalControl:
             native_interrupt_epoch = None
             agent_parent = None
             if transport == 'desktop-agent-parent':
-                if action != 'send' or body.get('images') or body.get('attachments'):
-                    raise ControlError('Gửi qua chat cha hiện chỉ nhận tin nhắn chữ; chưa hỗ trợ ảnh, tệp hoặc dừng trực tiếp.', 409)
+                if action != 'send':
+                    raise ControlError('Agent chưa hỗ trợ dừng trực tiếp từ Cockdex.', 409)
                 child, parent_id, parent = self._agent_parent(thread_id)
                 if (parent_id != capabilities.get('parent_thread_id')
+                        or body.get('expected_parent_thread_id') != parent_id
+                        or body.get('expected_agent_thread_id') != thread_id
                         or body.get('parent_thread_id', parent_id) != parent_id
                         or body.get('target_agent_id', thread_id) != thread_id):
                     raise ControlError('Chat cha hoặc agent đích đã đổi. Tải lại trước khi gửi.', 409)
                 try:
                     features = self.relay.features()
+                    if not isinstance(features, dict):
+                        raise RelayError('Chưa xác minh được khả năng nhận tin của chat cha.', 409)
                 except RelayError as error:
                     raise ControlError(str(error), error.status) from None
-                if not features.get('alive') or not features.get('human_messages'):
+                if features.get('alive') is not True or features.get('human_messages') is not True:
                     raise ControlError('Chat cha chưa có kết nối gửi tin gốc; yêu cầu chưa được gửi.', 409)
-                user_text = text(body.get('text'))
+                images = _input_images(body.get('images'))
+                if images and (capabilities.get('can_send_images') is not True or features.get('image_input') is not True):
+                    raise ControlError('Chat cha chưa có kết nối nhận ảnh gốc.', 409)
+                prepared = body
+                if body.get('attachments'):
+                    if capabilities.get('can_upload_files') is not True or not callable(self.attachment_preparer):
+                        raise ControlError('Chat cha chưa sẵn sàng nhận tệp đã tải lên.', 409)
+                    # Resolve IDs only after the selected child's authoritative
+                    # ancestry and expected parent binding have both passed.
+                    prepared = self.attachment_preparer(dict(body))
+                    if (not isinstance(prepared, dict) or prepared.get('thread_id') != thread_id
+                            or prepared.get('attachments') != body.get('attachments')):
+                        raise ControlError('Không xác minh được tệp của agent đích.', 409)
+                user_text = prepared.get('text', '')
+                if user_text != '' or not images:
+                    user_text = text(user_text)
+                # File resolution must not race a change of authoritative parent.
+                fresh_child, fresh_parent_id, _ = self._agent_parent(thread_id)
+                if fresh_parent_id != parent_id or fresh_child.get('agent_path') != child.get('agent_path'):
+                    raise ControlError('Chat cha hoặc agent đích đã đổi. Tải lại trước khi gửi.', 409)
                 agent_path = json.dumps(str(child.get('agent_path') or ''), ensure_ascii=False)
                 envelope = ('Yêu cầu của người dùng gửi qua Cockdex tới agent phụ.\n'
                             f'Agent đích: {thread_id}\nĐường dẫn agent: {agent_path}\n'
                             'Hãy dùng công cụ phối hợp của chính chat này để chuyển yêu cầu tới đúng agent. '
                             'Đây là yêu cầu chuyển tiếp minh bạch, không phải tin đã được giao trực tiếp cho agent.\n'
                             'Nội dung người dùng (giữ nguyên):\n' + user_text)
-                agent_parent = (parent_id, envelope)
+                text(envelope)  # Validate the complete native input before recording any operation.
+                agent_parent = (parent_id, envelope, images)
             if transport == 'desktop-native':
                 if action not in {'send', 'interrupt'}:
                     raise ControlError('Kênh Desktop chưa hỗ trợ thao tác này.', 409)
@@ -328,7 +358,7 @@ class ExternalControl:
                     native_interrupt_epoch = features.get('epoch')
                     if not isinstance(native_interrupt_epoch, str) or not native_interrupt_epoch:
                         raise ControlError('Chưa xác định được phiên Desktop đang chạy.', 409)
-            if action == 'send' and body.get('images') and transport != 'desktop-native':
+            if action == 'send' and body.get('images') and transport not in {'desktop-native', 'desktop-agent-parent'}:
                 raise ControlError('Kênh Desktop ngoài hiện chỉ nhận tin nhắn chữ; hãy mở phiên Cockdex do máy chủ quản lý để gửi ảnh.', 409)
             if transport == 'desktop' and action != 'send':
                 raise ControlError('Desktop chưa cung cấp kết nối trả lời hoặc duyệt yêu cầu.', 409)
@@ -391,8 +421,9 @@ class ExternalControl:
                 elif transport == 'desktop':
                     result = self.desktop.send(thread_id, body.get('text'), operation)
                 elif transport == 'desktop-agent-parent':
-                    parent_id, envelope = agent_parent
-                    native = self.relay.send_message(parent_id, envelope, operation)
+                    parent_id, envelope, images = agent_parent
+                    native = (self.relay.send_message(parent_id, envelope, operation, images)
+                              if images else self.relay.send_message(parent_id, envelope, operation))
                     if native.get('accepted') is not True or native.get('thread_id') != parent_id:
                         raise ControlError('Chưa xác nhận được chat cha đã nhận yêu cầu; không gửi lại tự động.', 504)
                     result = {'accepted': True, 'transport': 'desktop-agent-parent', 'parent_thread_id': parent_id,

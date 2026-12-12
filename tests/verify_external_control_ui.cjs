@@ -195,7 +195,7 @@ async function fixture(route,configuration={}){
   assert(!failureRace.host.querySelector('.control-composer').hidden);assert.equal(failureRace.posts.length,0);
  }finally{failureRace.dom.window.close();}
  let releaseCapability,releaseAnswer;const capability=new Promise(resolve=>releaseCapability=resolve),answer=new Promise(resolve=>releaseAnswer=resolve);
- const relayQuestion={key:'desktop-relay-question',thread_id:tid,transport:'desktop-relay',state:'pending',method:'item/tool/requestUserInput',params:{questions:[{id:'exact-question-id',question:'Desktop question?',options:[{label:'A'},{label:'B'}]}]}};
+ const relayQuestion={key:'desktop-relay-question',thread_id:tid,transport:'desktop-relay',state:'pending',method:'item/tool/requestUserInput',params:{questions:[{id:'exact-question-id',question:'Desktop question?',isOther:true,options:[{label:'A'},{label:'B'}]}]}};
  const relay=await fixture(()=>capability,{pending:[relayQuestion],response:answer});
  try{
   const question=relay.host.querySelector('.control-request');assert(question);

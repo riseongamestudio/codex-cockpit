@@ -214,3 +214,17 @@ This evidence proves the local gateway boundary and its failure handling. It
 does not prove current Main delivery, a real model turn, queued busy-owner
 behavior, Desktop notification rendering, or idle-after-final wake. No user
 chat, active job, app configuration, or running Relay was changed by the test.
+
+## Installed CLI capture measurement
+
+The actual installed `codex-cli0.160.0` was executed with an isolated writable
+Codex home and a synthetic Responses provider bound to loopback. It emitted a
+real `thread.started`, saved a real rollout with `source=exec` and
+`originator=codex_exec`, and wrote its expected deterministic final answer.
+`capture` matched that exact UUID/header and repeated idempotently with the
+same durable evidence paths. No tool ran, no real model service was contacted,
+no Desktop target was registered and no message was delivered to Main.
+Evidence: `work/worker-cli-capture-runtime.py` and `.json` (PASS).
+This closes the CLI parser/installed-executor check, not the live Desktop or
+idle-after-final pilot. The previously staged source ZIP is immutable and
+remains a candidate; its earlier verification section describes its creation.

@@ -4,7 +4,7 @@
 
 ## Tải về và dùng
 
-Tải hai file trong [Releases](https://github.com/riseongamestudio/Cockdex/releases/latest):
+Tải bộ cài trong [Releases](https://github.com/riseongamestudio/Cockdex/releases). Windows và Android có thể phát hành riêng; chọn bản mới nhất có tệp cho nền tảng đang dùng:
 
 - **Windows:** `Cockdex-windows-x64.zip`. Giải nén cả thư mục, chạy `Cockdex.exe` và giữ `_internal` bên cạnh. Các bản cũ dùng tên `CodexCockpit`.
 - **Android:** `Cockdex-android.apk` có ID `com.riseon.cockdex`. Khi chuyển từ bản mang ID cũ, ghép lại với PC một lần.

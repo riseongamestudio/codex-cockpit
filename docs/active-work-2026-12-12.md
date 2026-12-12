@@ -261,3 +261,76 @@ review, full npm suite, frozen smoke and actual Windows runtime pass. Android
 native tap/DOM plus CDP rendering pass; framebuffer presentation does not.
 The app is left on its paired root chat, and the owned debug forward was removed.
 Do not activate the worker candidate until the separate MAIN_READY signal.
+
+## Goal continuation after incoming-message update
+
+Previous turn made real progress: public release, compatibility fix, installed
+named/folded messages and reviewed worker candidate. Current Main is revalidated
+with supported read_thread: turn01a2688c-9e60-7783-ab5a-f8d5e85e8143 remains
+inProgress with current native worker/controller actions. MAIN_READY absent;
+restart remains prohibited. This is an observed live turn, not a lock-file wait.
+
+- Actual installed CLI0.160.0 capture probe now passes with isolated home/local
+  synthetic SSE, real thread.started/rollout identity and idempotent capture.
+  No Main registration, real model or tool execution. Temp home removed.
+- New concrete updater defects are being fixed: independent platform releases,
+  missing/incomplete assets, legacy cache v1 names and SemVer build/prerelease.
+  Backend tests and shell regression pass; source not installed/released yet.
+- New G05 fidelity defect fixed in source: native isOther=false/default no longer
+  invents a custom-answer control or notification action. Async tool free text
+  remains supported. Frozen G05 tests pass; install pending next build.
+- Android TEST-ONLY isolation proved native requestLayout/invalidate can restore
+  pixels. Production fix is still being verified for cold root and page reload;
+  do not claim fixed from the fixture. Keep exact navigation/resume guards and
+  avoid GPU hacks or arbitrary repeated reloads/timers.
+- Agent parent-route attachments are being implemented as an explicit parent
+  admission, preserving selected-child attachment validation and real native
+  parent input. Direct child input remains prohibited by the native v2 owner.
+
+## Latest direct UI requests and installed 0.1.21 candidate
+
+- User explicitly rejected the three external Agent/Timer/Requests buttons as
+  duplicated tabs. Current source writer is merging them with the old info (!)
+  into ONE header Trạng thái button and four internal tabs. Agent shared View
+  options (layout/density/sort/filter) are being added with nested Back behavior.
+  Do not reintroduce the previous three-button row from older screenshots.
+- Automation request AND assistant heartbeat XML are fixed in installed PC
+  backend/UI. Four original records passed Session.consume; installed original
+  ABook session/history APIs returned six projected rows, and actual owned
+  Windows WebView shows the genuine assistant response without protocol tags.
+- JS bounded native paste receiver and visible preparation pass focused tests;
+  IME commit, native Ctrl+V, native floating Paste and actual one-tap inline
+  gallery selection all reach an attachment preview on5558. Back/typing final
+  QA has a native fix under verification; signed release must be rebuilt after
+  latest MainActivity changes. No physical phone tested.
+- Android version is021/code22. Initial signed artifact was built/cert verified
+  but superseded by subsequent Back fix; never publish that stale artifact.
+- Installed PC UI/backend021 retains exact active019 Relay hash. Bundled APK
+  still020 in that temporary install; final packaging follows native freeze.
+- Real root child-parent route admitted a usable application-icon native image
+  and byte-verified text file. Receipt proves parent admission only; no child
+  task was launched or claimed.
+- Main now sent FRESH MAIN_READY and owner explicitly approved restart. ABook
+  checkpoint was requested; Cockdex writers still active. DO NOT restart or
+  mutate live plan/env until fresh all-owner checkpoints and own freeze.
+  Corrected candidate is PRIVATE candidate-normalized.json, SHA7b9d2eb8...;
+  active review/config remains unchanged. worker-pilot-stage.py only prepared
+  for independent review, not run. Future helper remains89f6000d... .
+
+Full evidence and bounds: validation-021.md.
+
+## SAFE source checkpoint before coordinated helper reload
+
+All Cockdex agents are terminal/frozen. Latest Status+Agent options UI tests and
+actual source WebView411/900 pass; native Android paste/gallery/Back/typing pass
+on5558 withoutCDP. Final signed021/code22 cert/hash verified (validation-021).
+Final PC021 backend/UI installed with exact active019 untouched. Main freshREADY
+and ABook boundedREADY before18:50+07 received; verify those latest statuses
+before stage. worker-pilot-stage.py independently reviewed with finalUUID/expiry
+fixes, no mutation performed as of this checkpoint.
+
+Next: record allowner readiness, byte-exact backup+atomiccandidate stage, send
+STAGED/readback to Main and exactmanualExit/reopen launcher to user. Afterreload
+verifyhelper89f6000d/epoch/flags and Edge/remote, notify Main+ABook; genuineworker
+active and idlewake pilots remain NOT_RUN. Public021 release still pending;
+never replace v020assets, build/copyhelpers before finalWindowsZIP.

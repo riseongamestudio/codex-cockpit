@@ -47,7 +47,11 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_NOTIFICATIONS = 41;
     private static final int REQUEST_IMAGES = 42;
     private ValueCallback<Uri[]> imageCallback;
+    private NativeImagePaste nativeImagePaste;
+    private InlineImageGallery imageGallery;
+    private int lastKeyboardHeight;
     private URI imagePickerOrigin;
+    private String imagePickerPageUrl;
     private boolean imagePickerImagesOnly;
     private SharedPreferences preferences;
     private FrameLayout root;
@@ -100,6 +104,7 @@ public final class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
                 android.graphics.Insets keyboard = insets.getInsets(WindowInsets.Type.ime());
+                if(keyboard.bottom>bars.bottom+dp(60))lastKeyboardHeight=keyboard.bottom-bars.bottom;
                 view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, keyboard.bottom));
             } else {
                 view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
@@ -108,6 +113,11 @@ public final class MainActivity extends Activity {
             return insets;
         });
         setContentView(root);
+        if(Build.VERSION.SDK_INT<30)root.getViewTreeObserver().addOnGlobalLayoutListener(()->{
+            android.graphics.Rect visible=new android.graphics.Rect();root.getWindowVisibleDisplayFrame(visible);
+            int hidden=root.getRootView().getHeight()-visible.bottom;
+            if(hidden>dp(100))lastKeyboardHeight=hidden;
+        });
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
@@ -190,7 +200,18 @@ public final class MainActivity extends Activity {
     private void ensureWeb() {
         if (web != null) return;
         backNavigationPending = false;
-        web = new WebView(this);
+        web = new ClipboardWebView(this,(images,release)->{
+            if(nativeImagePaste!=null)nativeImagePaste.receive(images,release);else release.run();
+        });
+        WebView ownedPage=web;
+        nativeImagePaste=new NativeImagePaste(ownedPage,()->attachmentPageReady(ownedPage));
+        imageGallery=new InlineImageGallery(this,root,ownedPage);
+        web.setOnTouchListener((view,event)->{
+            // The photo tray is a native sibling, so its own cell taps never
+            // reach this listener. A page touch dismisses it like a keyboard.
+            if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN&&imageGallery!=null&&imageGallery.isOpen())cancelImagePicker();
+            return false;
+        });
         web.setBackgroundColor(BACKGROUND);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings settings = web.getSettings();
@@ -199,7 +220,7 @@ public final class MainActivity extends Activity {
         // Carry only a sanitized, user-visible device label to the pairing form.
         // The server parses this UA token; no JS/native bridge or device identifier is exposed.
         settings.setUserAgentString(settings.getUserAgentString() + " CockdexAndroid/" + getString(R.string.cockpit_version)
-                + " CockdexNotifications/1 CockdexAttachments/1 CockdexDevice/" + deviceNameToken());
+                + " CockdexNotifications/1 CockdexAttachments/1 CockdexRichAttachments/1 CockdexInlinePhotos/1 CockdexDevice/" + deviceNameToken());
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -215,14 +236,27 @@ public final class MainActivity extends Activity {
                 cancelImagePicker();
                 imageCallback = callback;
                 try {
-                    if (origin == null || !ServerAddress.sameOrigin(origin, ServerAddress.parse(view.getUrl()))) {
+                    if (!attachmentPageReady(view)) {
                         cancelImagePicker();
                         Toast.makeText(MainActivity.this, "Kết nối máy tính đã thay đổi. Mở lại hội thoại rồi chọn tệp.", Toast.LENGTH_LONG).show();
                         return true;
                     }
                     imagePickerOrigin = origin;
+                    imagePickerPageUrl=view.getUrl();
                     imagePickerImagesOnly = params.getAcceptTypes().length > 0
                             && java.util.Arrays.stream(params.getAcceptTypes()).allMatch(type -> type.startsWith("image/"));
+                    if(imagePickerImagesOnly){
+                        long pickerNavigation=navigationGeneration;
+                        String pickerPage=imagePickerPageUrl;
+                        imageGallery.show(lastKeyboardHeight,images->{
+                            if(imageCallback!=callback)return;
+                            imageCallback=null;imagePickerOrigin=null;imagePickerPageUrl=null;
+                            boolean samePage=attachmentPageReady(view)&&pickerNavigation==navigationGeneration&&java.util.Objects.equals(pickerPage,view.getUrl());
+                            if(!samePage&&images!=null)Toast.makeText(MainActivity.this,"Hội thoại đã đổi. Chọn ảnh lại trong hội thoại hiện tại.",Toast.LENGTH_LONG).show();
+                            callback.onReceiveValue(samePage?images:null);
+                        });
+                        return true;
+                    }
                     Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                             .addCategory(Intent.CATEGORY_OPENABLE).setType(imagePickerImagesOnly ? "image/*" : "*/*")
                             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
@@ -247,6 +281,8 @@ public final class MainActivity extends Activity {
                 return route(request.getUrl().toString(), request.hasGesture());
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                cancelImagePicker();
+                if(nativeImagePaste!=null)nativeImagePaste.cancel();
                 navigationGeneration++;
                 hideError();
                 showLoading();
@@ -278,6 +314,9 @@ public final class MainActivity extends Activity {
                 showError("Chứng chỉ HTTPS không hợp lệ. Kết nối đã được chặn.");
             }
             @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                cancelImagePicker();
+                if(nativeImagePaste!=null){nativeImagePaste.destroy();nativeImagePaste=null;}
+                if(imageGallery!=null){imageGallery.destroy();imageGallery=null;}
                 root.removeView(view);
                 view.destroy();
                 web = null;
@@ -322,10 +361,17 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelImagePicker() {
+        if(imageGallery!=null)imageGallery.close(false);
         ValueCallback<Uri[]> callback = imageCallback;
         imageCallback = null;
         imagePickerOrigin = null;
+        imagePickerPageUrl = null;
         if (callback != null) callback.onReceiveValue(null);
+    }
+    private boolean attachmentPageReady(WebView view){
+        if(view==null||view!=web||!resumed||isDestroyed()||setup!=null||origin==null||!view.isAttachedToWindow())return false;
+        try{return ServerAddress.sameOrigin(origin,ServerAddress.parse(view.getUrl()));}
+        catch(IllegalArgumentException invalid){return false;}
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -333,12 +379,14 @@ public final class MainActivity extends Activity {
         if (requestCode != REQUEST_IMAGES || imageCallback == null) return;
         ValueCallback<Uri[]> callback = imageCallback;
         URI pickerOrigin = imagePickerOrigin;
+        String pickerPage=imagePickerPageUrl;
         imageCallback = null;
         imagePickerOrigin = null;
+        imagePickerPageUrl=null;
         java.util.ArrayList<Uri> chosen = new java.util.ArrayList<>();
         try {
             if (resultCode == RESULT_OK && data != null && web != null && pickerOrigin != null
-                    && ServerAddress.sameOrigin(pickerOrigin, ServerAddress.parse(web.getUrl()))) {
+                    && java.util.Objects.equals(pickerPage,web.getUrl())&&ServerAddress.sameOrigin(pickerOrigin, ServerAddress.parse(web.getUrl()))) {
                 android.content.ClipData clip = data.getClipData();
                 int count = clip == null ? 1 : clip.getItemCount();
                 for (int index = 0; index < Math.min(count, imagePickerImagesOnly ? 4 : 8); index++) {
@@ -411,6 +459,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if(requestCode==InlineImageGallery.REQUEST_PERMISSION){if(imageGallery!=null)imageGallery.permissionsReturned();return;}
         if (requestCode == REQUEST_NOTIFICATIONS && RequestAlerts.allowed(this)) {
             preferences.edit().putBoolean(RequestAlerts.ENABLED, true).apply();
             startNotifications();
@@ -439,6 +488,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showSetup(String prefill) {
+        cancelImagePicker();
+        if(nativeImagePaste!=null)nativeImagePaste.cancel();
         hideLoading();
         discovery.stop();
         discoveryAttempted=false;
@@ -663,9 +714,17 @@ public final class MainActivity extends Activity {
         return android.util.Base64.encodeToString(name.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING);
     }
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
+        if(event.getKeyCode()==android.view.KeyEvent.KEYCODE_BACK&&imageGallery!=null&&imageGallery.isOpen()){
+            if(event.getAction()==android.view.KeyEvent.ACTION_UP)cancelImagePicker();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
     @Override public void onBackPressed() { handleBack(); }
     private void handleBack() {
-        if (setup != null && web != null) { closeSetup(); }
+        if(imageGallery!=null&&imageGallery.isOpen()){cancelImagePicker();}
+        else if (setup != null && web != null) { closeSetup(); }
         else if (web != null) {
             if (backNavigationPending) return;
             WebView current = web;
@@ -696,12 +755,14 @@ public final class MainActivity extends Activity {
         catch (IllegalArgumentException ignored) { return false; }
     }
     @Override protected void onSaveInstanceState(Bundle state) { if(web != null) web.saveState(state); super.onSaveInstanceState(state); }
-    @Override protected void onPause() { resumed=false; discovery.stop(); connections.stop(); if(web != null) { web.onPause(); web.pauseTimers(); } CookieManager.getInstance().flush(); super.onPause(); }
+    @Override protected void onPause() { resumed=false;if(nativeImagePaste!=null)nativeImagePaste.cancel(); discovery.stop(); connections.stop(); if(web != null) { web.onPause(); web.pauseTimers(); } CookieManager.getInstance().flush(); super.onPause(); }
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
         connections.start();
         if (web != null) { web.resumeTimers(); web.onResume(); }
+        if(nativeImagePaste!=null)nativeImagePaste.resume();
+        if(imageGallery!=null&&imageGallery.isOpen())imageGallery.refresh();
         // A cookie/proof check may have been invalidated by onPause before its
         // callback could navigate. Resume that exact selection, never the old page.
         if (setup == null && web != null && preparedNavigationAddress != null) prepareAddress(preparedNavigationAddress);
@@ -711,6 +772,8 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         cancelImagePicker();
+        if(nativeImagePaste!=null){nativeImagePaste.destroy();nativeImagePaste=null;}
+        if(imageGallery!=null){imageGallery.destroy();imageGallery=null;}
         discovery.stop(); connections.destroy();
         if(web != null) { root.removeView(web); web.destroy(); web = null; }
         super.onDestroy();

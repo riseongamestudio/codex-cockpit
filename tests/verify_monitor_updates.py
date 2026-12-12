@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1] / 'app'
 sys.path.insert(0, str(ROOT))
-from updates import ASSETS, CURRENT_VERSION, REPOSITORY, UpdateChecker, release_info, version, client_update_status
+from updates import ASSETS, LEGACY_ASSETS, CURRENT_VERSION, REPOSITORY, UpdateChecker, release_info, version, client_update_status
 
 pc_current = {'current': '0.1.20', 'latest': '0.1.20', 'available': False,
               'android_url': 'https://github.com/riseongamestudio/Cockdex/releases/download/v0.1.20/Cockdex-android.apk'}
@@ -22,8 +22,19 @@ for ua in ('Android CockdexAndroid/0.1.16', 'Android CodexCockpitAndroid/0.1.16'
 for ua in ('Android CockdexAndroid/0.1.20', 'Android CockdexAndroid/0.1.21'):
     assert not client_update_status(pc_current, ua)['available']
 assert not client_update_status({**pc_current, 'android_url': None}, 'Android CockdexAndroid/0.1.16')['available']
-for ua in ('Windows', 'Android Chrome/130', 'CockdexAndroid/0.1.16.evil'):
+for ua in ('Windows', 'Android Chrome/130', 'CockdexAndroid/0.1.16.evil', 'CockdexAndroid/0.1.20-beta.01'):
     assert client_update_status(pc_current, ua) == pc_current
+for ua in ('Android CockdexAndroid/0.1.20+build.7', 'Android CodexCockpitAndroid/0.1.20+build.7'):
+    phone = client_update_status(pc_current, ua)
+    assert phone['current'] == '0.1.20+build.7' and not phone['available']
+phone = client_update_status(pc_current, 'Android CockdexAndroid/0.1.20-beta.2+build.7')
+assert phone['current'] == '0.1.20-beta.2+build.7' and phone['available']
+assert pc_current['current'] == '0.1.20' and not pc_current['available']
+beta_state = {**pc_current, 'android_latest': '0.1.20-beta.10+build.9',
+              'android_release_url': 'https://github.com/' + REPOSITORY + '/releases/tag/v0.1.20-beta.10+build.9'}
+phone = client_update_status(beta_state, 'Android CockdexAndroid/0.1.20-beta.2+build.7')
+assert phone['latest'] == beta_state['android_latest'] and phone['available']
+assert not client_update_status(beta_state, 'Android CockdexAndroid/0.1.20')['available']
 
 def release(tag='v0.2.0', **extra):
     return {'tag_name': tag, 'html_url': 'https://github.com/' + REPOSITORY + '/releases/tag/' + tag,
@@ -34,6 +45,83 @@ def finished(checker):
     checker._worker.join(3)
     assert not checker._worker.is_alive()
     return checker.status()
+
+def platform_release(tag, *platforms, legacy=False):
+    names = LEGACY_ASSETS if legacy else ASSETS
+    return release(tag, assets=[{'name': names[platform + '_url'], 'browser_download_url':
+        'https://github.com/' + REPOSITORY + '/releases/download/' + tag + '/' + names[platform + '_url']}
+        for platform in platforms])
+
+# Each platform selects its own newest uploaded usable package, including a
+# lower release hidden behind a newer release for the other platform.
+mixed = [platform_release('v0.3.0', 'windows'), platform_release('v0.2.0', 'windows', 'android')]
+selected = release_info(mixed)
+assert selected['latest'] == selected['windows_latest'] == '0.3.0'
+assert selected['android_latest'] == '0.2.0' and '/v0.2.0/' in selected['android_url']
+phone = client_update_status({**selected, 'available': True}, 'Android CockdexAndroid/0.2.0')
+assert phone['latest'] == '0.2.0' and not phone['available']
+phone = client_update_status(selected, 'Android CockdexAndroid/0.1.20')
+assert phone['available'] and phone['release_url'].endswith('/v0.2.0')
+android_only = release_info([platform_release('v0.3.0', 'android')])
+assert android_only['latest'] is None and android_only['windows_url'] is None
+assert android_only['android_latest'] == '0.3.0'
+assert client_update_status(android_only, 'Android CockdexAndroid/0.2.0')['available']
+inverse = release_info([platform_release('v0.3.0', 'android'), platform_release('v0.2.0', 'windows')])
+assert inverse['latest'] == '0.2.0' and inverse['android_latest'] == '0.3.0'
+assetless = release_info([release('v9.0.0', assets=[]), *mixed])
+assert assetless == selected
+for wrong in ('starter', 'deleted'):
+    pending = platform_release('v9.0.0', 'android')
+    pending['assets'][0]['state'] = wrong
+    assert release_info([pending, *mixed]) == selected
+
+with tempfile.TemporaryDirectory() as temp:
+    folder = Path(temp)
+    now = [1000.0]
+    checker = UpdateChecker(folder, fetcher=lambda: mixed, clock=lambda: now[0])
+    checker.status()
+    before = finished(checker)
+    cached = json.loads((folder / 'update-check.json').read_text())
+    assert cached['version'] == 2 and len(cached['releases']) == 2
+    restored = UpdateChecker(folder, clock=lambda: now[0])
+    assert restored.status()['windows_latest'] == '0.3.0' and restored._worker is None
+    assert restored.status()['android_latest'] == '0.2.0'
+    now[0] += 60
+    restored.fetcher = lambda: (_ for _ in ()).throw(OSError('offline'))
+    restored.status(force=True)
+    offline = finished(restored)
+    assert offline['error'] and offline['windows_url'] == before['windows_url']
+    assert offline['android_url'] == before['android_url']
+    assert client_update_status(offline, 'Android CockdexAndroid/0.1.20')['available']
+    offline_restored = UpdateChecker(folder, clock=lambda: now[0])
+    assert offline_restored.status()['android_latest'] == '0.2.0' and offline_restored.status()['error']
+    # Legacy-branded assets must keep their real filename over cache restarts.
+    legacy_release = platform_release('v0.1.5', 'windows', 'android', legacy=True)
+    (folder / 'update-check.json').write_text(json.dumps({'version': 1, 'last_checked': now[0],
+        'release': legacy_release}))
+    legacy_checker = UpdateChecker(folder, current='0.1.0', clock=lambda: now[0])
+    assert legacy_checker.status()['windows_url'].endswith('/CodexCockpit-windows-x64.zip')
+    legacy_checker._save()
+    legacy_restored = UpdateChecker(folder, current='0.1.0', clock=lambda: now[0])
+    assert legacy_restored.status()['windows_url'] == legacy_checker.status()['windows_url']
+    assert legacy_restored.status()['android_url'] == legacy_checker.status()['android_url']
+    # This reproduces the actual v1 writer bug: canonical names paired with
+    # valid same-platform legacy URLs. Migration validates before repairing.
+    legacy_release['assets'][0]['name'] = ASSETS['windows_url']
+    legacy_release['assets'][1]['name'] = ASSETS['android_url']
+    (folder / 'update-check.json').write_text(json.dumps({'version': 1, 'last_checked': now[0],
+        'release': legacy_release}))
+    repaired = UpdateChecker(folder, current='0.1.0', clock=lambda: now[0]).status()
+    assert repaired['windows_url'] == legacy_checker.status()['windows_url']
+    assert repaired['android_url'] == legacy_checker.status()['android_url']
+    legacy_release['assets'][0]['browser_download_url'] = legacy_release['assets'][1]['browser_download_url']
+    (folder / 'update-check.json').write_text(json.dumps({'version': 1, 'last_checked': now[0],
+        'release': legacy_release}))
+    assert UpdateChecker(folder, current='0.1.0', clock=lambda: now[0]).status()['windows_url'] is None
+    # A PC cannot advertise an Android-only release as a Windows update.
+    only = UpdateChecker(fetcher=lambda: [platform_release('v9.0.0', 'android')])
+    only.status()
+    assert not finished(only)['available']
 
 assert version(CURRENT_VERSION) is not None
 for bad in ['0.1', 'latest', '01.2.3', '1.2.3-01', '1.2.3-', '1.2.3.4', '../1.2.3']:

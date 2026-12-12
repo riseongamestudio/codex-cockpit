@@ -20,10 +20,11 @@ async function run(tampered=false){
   assert(send.getAttribute('aria-label').includes('Gửi qua chat cha'));assert(input.placeholder.includes('qua chat cha'));
   assert(d.querySelector('.control-agent-parent-route').textContent.includes('Owning parent'));
   assert(form.querySelector('.control-attach').disabled&&form.querySelector('.control-file-attach').disabled);
-  assert(form.querySelector('.control-file-attach').title.includes('chỉ nhận chữ'));
+  assert(form.querySelector('.control-file-attach').title.includes('chưa sẵn sàng'));
   w.monitorControl.observeThreadState(child,'running');assert(form.querySelector('.control-stop').hidden,'native v2 agent never exposes direct Stop');
   input.value='Literal text for selected agent';form.dispatchEvent(new w.Event('submit',{cancelable:true,bubbles:true}));await tick();
   assert.equal(posts.length,1);assert.equal(posts[0].url,'/api/control/external/action');assert.equal(posts[0].body.transport,'desktop-agent-parent');assert.equal(posts[0].body.thread_id,child);assert(!('parent_thread_id' in posts[0].body),'client never supplies the authoritative parent route');
+  assert.equal(posts[0].body.expected_parent_thread_id,root);assert.equal(posts[0].body.expected_agent_thread_id,child);
   assert(d.querySelector('.control-outgoing').textContent.includes('Đang gửi yêu cầu tới chat cha'));
   release();await tick();await tick();
   const outgoing=d.querySelector('.control-outgoing');

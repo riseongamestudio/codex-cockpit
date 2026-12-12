@@ -52,6 +52,8 @@ from pet_notifications import ActivityLedger
 from external_control import ExternalControl
 from desktop_questions import REPLY_START, desktop_question, visible_question_reply, question_replies
 from desktop_messages import extract_incoming, extract_worker_event
+from automation_messages import automation_message
+from thread_timers import ThreadTimers
 from attachments import Attachments
 from permission_hook import PermissionHook, TRANSPORT as HOOK_TRANSPORT
 from human_input import HumanInput, TRANSPORT as HUMAN_TRANSPORT
@@ -302,6 +304,7 @@ class Session:
         self.timeline = deque(maxlen=MAX_ENTRIES)
         self.conversation_tail = ()
         self.user_messages = []
+        self.automation_input_id = None
         self.entry_offsets = array('Q')
         self.line_offset = None
         self.tool_count = 0
@@ -323,11 +326,13 @@ class Session:
             text = visible[:self.text_limit] + ('…' if len(visible) > self.text_limit else '')
         else:
             text = safe_text(text, MAX_LINE if kind in {"tool_call", "tool_output"} else MAX_TEXT)
-        if not text and kind not in {"tool_output", "reasoning"} and not extra.get('image_count'):
+        if not text and kind not in {"tool_output", "reasoning"} and not extra.get('image_count') and not extra.get('automation'):
             return
         if kind in {"user", "assistant"}:
             prev = self.duplicates.get(kind)
-            signature = hashlib.sha256((extra.get('text_digest', text) if kind == 'user' else text).encode("utf-8")).digest()
+            duplicate_text = (extra.get('text_digest', text) if kind == 'user'
+                              else extra.get('automation', {}).get('source_digest', text))
+            signature = hashlib.sha256(duplicate_text.encode("utf-8")).digest()
             self.duplicates[kind] = (signature, ts)
             if prev and prev[0] == signature and abs(ts - prev[1]) < 5:
                 previous = self.user_messages[-1] if kind == 'user' and self.user_messages else None
@@ -458,7 +463,7 @@ class Session:
                     count = len(message_images(parts)) if p.get('role') == 'user' else 0
                     body = content_text(parts, MAX_LINE if self.text_limit == MAX_LINE else 65536 if p.get('role') == 'user' else MAX_TEXT + 100)
                     # Strip presentation metadata before truncating the visible answer.
-                    if (p.get("role") == "assistant" or body.lstrip().startswith(REPLY_START)) and isinstance(parts, list):
+                    if (p.get("role") == "assistant" or body.lstrip().startswith((REPLY_START, '<external_automation_run>'))) and isinstance(parts, list):
                         body = "\n".join(part["text"] for part in parts
                                          if isinstance(part, dict) and isinstance(part.get("text"), str))
                     visible = self.message(p.get("role"), body, ts, image_count=count, message_id=p.get('id'))
@@ -499,9 +504,18 @@ class Session:
         if role not in {"user", "assistant"} or not isinstance(text, str):
             return
         extra = {'image_count': image_count} if image_count else {}
+        projected = automation_message(role, text)
+        if projected:
+            extra['automation'] = projected['automation']
+            if role == 'user':
+                self.automation_input_id = projected['automation']['automation_id']
+            elif self.automation_input_id == projected['automation']['automation_id']:
+                extra['automation'] = {**extra['automation'], 'input_automation_id': self.automation_input_id}
+        elif role == 'user':
+            self.automation_input_id = None
         if role == "user":
             receipt_text = text
-            text = real_user(text)
+            text = projected['text'] if projected else real_user(text)
             extra['text_digest'] = hashlib.sha256(receipt_text.encode('utf8')).hexdigest()
             if isinstance(message_id, str) and len(message_id) <= 160:
                 extra['message_id'] = message_id
@@ -517,11 +531,11 @@ class Session:
             if not self.title and text:
                 self.title = safe_text(" ".join(text.split()), 4096)
         else:
-            text = assistant_text(text)
+            text = assistant_text(projected['text'] if projected else text)
             if text:
                 self.last_assistant = safe_text(text)
         self.entry(role, text, ts, **extra)
-        return bool(text)
+        return bool(text or projected)
 
     def observe_desktop_questions(self, kind, payload):
         """Track the latest native question cards independently of the transcript."""
@@ -686,7 +700,9 @@ class Session:
                         j -= 1
                 previous_position = position
                 parser = Session(self.path, stat)
+                parser.automation_input_id = replay.automation_input_id
                 parser.consume(json.loads(line))
+                replay.automation_input_id = parser.automation_input_id
                 emitted = list(parser.timeline)
                 if emitted:
                     entry = emitted[min(ordinal, len(emitted) - 1)]
@@ -767,7 +783,7 @@ class SessionCache:
     FIELDS = ("id", "title", "cwd", "originator", "source", "agent_name", "parent_id", "conversation_tail", "model", "start",
               "last_event", "last_assistant", "turn_start", "has_final_message",
               "unkeyed_active", "completed", "tool_count", "history_version",
-              "entries_seen", "skipped", "async_questions", "completion", "user_messages", "completions", "collaborator_seen")
+              "entries_seen", "skipped", "async_questions", "completion", "user_messages", "completions", "collaborator_seen", "automation_input_id")
 
     def __init__(self, root=None):
         self.root = Path(root) if root is not None else DATA_FOLDER / 'session-cache'
@@ -849,6 +865,26 @@ class SessionCache:
                     session.conversation_tail = conversation[-2:]
             if 'user_messages' not in state:
                 session.user_messages = [dict(e) for e in session.timeline if e['kind'] == 'user'][-80:]
+            if data.get('automation_message_metadata') is not True and session.entries_seen:
+                recent, _, _ = session.history(count=MAX_ENTRIES)
+                refreshed = {entry['sequence']: entry for entry in recent.timeline if entry['kind'] in {'user', 'assistant'}}
+                session.timeline = deque((dict(refreshed.get(entry['sequence'], entry)) for entry in session.timeline), maxlen=MAX_ENTRIES)
+                session.user_messages = [dict(refreshed.get(entry['sequence'], entry)) for entry in session.user_messages]
+                conversation = tuple(entry for entry in session.timeline if entry['kind'] in {'user', 'assistant', 'collaborator'})
+                if conversation:
+                    session.conversation_tail = conversation[-2:]
+                session.automation_input_id = recent.automation_input_id
+                last = next((entry['text'] for entry in reversed(session.timeline) if entry['kind'] == 'assistant'), None)
+                if last is not None:
+                    session.last_assistant = safe_text(last)
+                session.completions = [{**row, 'body': assistant_text(projected['text'])}
+                    if (projected := automation_message('assistant', row.get('body'))) else row
+                    for row in session.completions]
+                if session.title.lstrip().startswith('<external_automation_run>'):
+                    early, _, _ = session.history(before=16, count=16)
+                    first = next((entry for entry in early.timeline if entry['kind'] == 'user'), None)
+                    if first and first.get('automation'):
+                        session.title = safe_text(' '.join(first['text'].split()), 4096)
             if ('async_questions' not in state and session.originator.casefold().startswith('codex desktop')
                     and not session.parent_id and session.source != 'subagent'):
                 # Older checkpoints have no question state. Recover recent prompts
@@ -913,7 +949,7 @@ class SessionCache:
                     entry.update(text="", lazy=True)
                 timeline.append(entry)
             data = {"version": self.VERSION, "question_reply_metadata": True, "lazy_message_metadata": True,
-                    "incoming_messages_metadata": True, "worker_event_metadata": True, "path": str(session.path.resolve()),
+                    "incoming_messages_metadata": True, "worker_event_metadata": True, "automation_message_metadata": True, "path": str(session.path.resolve()),
                     "identity": list(session.identity), "offset": session.offset,
                     "source_size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "mtime": session.mtime,
                     "fingerprint": self.fingerprint(session.path, session.offset),
@@ -1775,6 +1811,8 @@ class Monitor:
                 activity.append(self._call_view(entry, output, running, session.turn_start, full, compact))
                 continue
             unit = {key: entry[key] for key in ("kind", "text", "timestamp", "sequence")}
+            if entry.get('automation'):
+                unit['automation'] = entry['automation']
             if kind == 'collaborator':
                 unit.update({key: entry[key] for key in ('source_thread_id', 'message_id',
                     'message_source', 'worker_event_id', 'worker_event_kind',
@@ -1866,6 +1904,8 @@ class Monitor:
                 result[-1]['image_count'] = entry['image_count']
             if entry.get('question_replies'):
                 result[-1]['question_replies'] = entry['question_replies']
+            if entry.get('automation'):
+                result[-1]['automation'] = entry['automation']
             if entry['kind'] == 'collaborator':
                 result[-1].update({key: entry[key] for key in ('source_thread_id', 'message_id', 'message_source',
                     'source_title', 'worker_event_id', 'worker_event_kind', 'worker_registration_id', 'worker_payload_hash') if key in entry})
@@ -1936,7 +1976,12 @@ class Monitor:
         entry = entries[ordinal]
         message = {key: entry[key] for key in ('kind', 'text', 'image_count', 'question_replies',
             'source_thread_id', 'message_id', 'message_source', 'worker_event_id',
-            'worker_event_kind', 'worker_registration_id', 'worker_payload_hash') if key in entry}
+            'worker_event_kind', 'worker_registration_id', 'worker_payload_hash', 'automation') if key in entry}
+        # A one-line expansion cannot infer preceding requests. Reuse only an
+        # exact indexed response association already observed in this session.
+        previous = next((row for row in session.timeline if row['sequence'] == entry_number), None)
+        if (previous and message.get('automation') and previous.get('automation', {}).get('source_digest') == message['automation']['source_digest']):
+            message['automation'] = previous['automation']
         message.update(sequence=entry_number, history_version=session.history_version)
         return {'message': self.enrich_source_titles([message])[0]}
 
@@ -2187,6 +2232,7 @@ CONTROL_FOLDER = DATA_FOLDER
 UPDATES = UpdateChecker(CONTROL_FOLDER)
 ANDROID_UPDATES = AndroidUpdates(ROOT)
 AGENT_THREADS = AgentThreads(SESSION_ROOT.parent)
+THREAD_TIMERS = ThreadTimers()
 # The installed application uses a user-profile path shared with packaged and
 # unpackaged launches. Isolated test profiles retain their own auth storage.
 _stable_auth = (getattr(sys, 'frozen', False)
@@ -2531,7 +2577,8 @@ def completed_tasks():
 
 EXTERNAL = ExternalControl(CONTROL_FOLDER / 'external-control', ROOT, CONTROL.command[0],
                            request_owner_metadata, NOTIFIER, question_reader=MONITOR.desktop_questions,
-                           permission_hook=PERMISSION_HOOK, human_input=HUMAN_INPUT, completion_reader=completed_tasks)
+                           permission_hook=PERMISSION_HOOK, human_input=HUMAN_INPUT, completion_reader=completed_tasks,
+                           attachment_preparer=lambda body: ATTACHMENTS.prepare(body))
 ATTACHMENTS = Attachments(CONTROL_FOLDER / 'attachments',
                           lambda thread_id: CONTROL.threads.get(thread_id) or request_owner_metadata(thread_id))
 NOTIFICATION_CONTROL = NotificationControl(CONTROL, EXTERNAL, PERMISSION_HOOK, HUMAN_INPUT, NOTIFIER, auth=CONTROL_AUTH)
@@ -2818,7 +2865,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(200, {'enabled': device_token is not None})
                 return
             if route == '/api/control/external/action':
-                body = ATTACHMENTS.prepare(body)
+                prepare_external_files = body.get('transport') != 'desktop-agent-parent'
+                if prepare_external_files and body.get('attachments'):
+                    owner = EXTERNAL.metadata(identifier(body.get('thread_id')))
+                    prepare_external_files = bool(owner) and not EXTERNAL._is_agent(owner)
+                if prepare_external_files:
+                    body = ATTACHMENTS.prepare(body)
                 if body.get('transport') == HUMAN_TRANSPORT and not local and not CONTROL_AUTH.is_paired(token):
                     raise ControlError('Cần thiết bị đã ghép nối để trả lời.', 403)
                 if body.get('transport') == HOOK_TRANSPORT:
@@ -2905,6 +2957,27 @@ class Handler(BaseHTTPRequestHandler):
                 self.control_context()
         except ControlError as exc:
             self.json(exc.status, {'error': str(exc)})
+            return
+        if url.path == '/api/control/thread-timers':
+            try:
+                _, token = self.control_context()
+                if not CONTROL_AUTH.check(token):
+                    raise ControlError('Cần ghép nối thiết bị để xem hẹn giờ', 401)
+                try:
+                    query = parse_qs(url.query, max_num_fields=1, keep_blank_values=True)
+                except ValueError:
+                    raise ControlError('Định danh hội thoại không hợp lệ', 400) from None
+                if set(query) != {'thread_id'} or len(query['thread_id']) != 1 or not ID_PATTERN.fullmatch(query['thread_id'][0]):
+                    raise ControlError('Định danh hội thoại không hợp lệ', 400)
+                thread_id = query['thread_id'][0]
+                if not request_owner_metadata(thread_id):
+                    self.json(404, {'error': 'Không tìm thấy hội thoại'})
+                    return
+                self.json(200, THREAD_TIMERS.snapshot(thread_id))
+            except ControlError as error:
+                self.json(error.status, {'error': str(error)})
+            except OSError:
+                self.json(503, {'error': 'Chưa đọc được hẹn giờ. Thử lại sau.'})
             return
         if url.path == '/api/control/agents':
             try:

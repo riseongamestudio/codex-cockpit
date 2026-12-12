@@ -33,10 +33,11 @@ def stage_android_update(root):
     package = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.M)
     assert package and package[1] == EXPECTED_PACKAGE, 'Unexpected Android package'
     assert 'application-debuggable' not in badging, 'Never distribute a debug APK as a phone update'
-    current_source = (root / 'app/updates.py').read_text(encoding='utf-8')
-    current = re.search(r"^CURRENT_VERSION\s*=\s*['\"]([^'\"]+)", current_source, re.M)[1]
-    assert package[3] == current, 'APK version does not match the Windows app being built'
     gradle = (root / 'android/app/build.gradle').read_text(encoding='utf-8')
+    declared_version = re.search(r"\bversionName\s+['\"]([^'\"]+)", gradle)
+    assert declared_version and package[3] == declared_version[1], 'APK versionName is stale for the Android source'
+    # Windows and Android publish independently. Keep the actual signed APK's
+    # version; a PC-only release must never label an unchanged APK as newer.
     assert int(package[2]) == int(re.search(r'\bversionCode\s+(\d+)', gradle)[1]), 'APK versionCode is stale'
     assert artifact.stat().st_size <= 64 * 1024 * 1024, 'APK exceeds local update size limit'
     with zipfile.ZipFile(artifact) as archive:
