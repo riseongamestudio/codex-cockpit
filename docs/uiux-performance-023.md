@@ -88,6 +88,23 @@ direct PC multicast discovery across the emulator NAT remain separate limits in
 `work/nsd-022-checkpoint.json`; the local Wi-Fi UDP→NSD→authenticated recovery
 probe passed, but does not establish direct PC-to-emulator multicast delivery.
 
+## Separate uninstrumented observations after publication
+
+Two later runs read only the app's own `/proc` CPU counters, without WebView
+evaluation, instrumentation or DevTools. One8-second foreground sample reported
+53.44% of one core, with1.37% background. A second8.78-second foreground sample
+did not reproduce that level:6.95% process CPU, including NetworkService3.76%,
+Chrome_IOThread1.25%, RenderThread0.68% and main thread0.57%. Its background
+sample was0.11%. Per-thread snapshots are sequential, so sums have sampling skew.
+The main-process memory observation was about118MiB PSS/249MiB RSS; separate
+Chromium processes are not included. These variable samples do not establish a
+stable rendering hotspot or sustained CPU/battery result. No GPU/layer or new
+polling workaround was added. Cumulative emulator gfxinfo statistics were not
+misreported as frame timing for these short intervals. The emulator was left
+on HOME and pairing was preserved. Evidence:
+`work/android-uninstrumented-resource-023.json` and
+`work/android-per-thread-resource-023.json`.
+
 ## Checks and cleanup
 
 Focused catalog polling, chat shell/navigation, selected detail, external control,

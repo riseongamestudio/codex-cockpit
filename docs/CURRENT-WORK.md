@@ -59,3 +59,16 @@ original native approval type proven; physical hotspot/multicast topology not
 proven by emulator packet fixtures; early gray WebView frame cause unknown.
 Archive snapshot is not transition proof. Tray --show ack361ms/--quit2860ms do
 not separately measure icon paint feedback. Keep overall goal ACTIVE.
+
+Postrelease uninstrumented CPU samples are variable:53.44% one-core foreground
+was not reproduced in a second6.95% sample (main0.57%, RenderThread0.68%);
+background0.11% in that second sample. No stable hotspot was proven, so no
+speculative GPU/polling change. docs/uiux-performance-023.md has precise limits.
+5558 is root-owned, on HOME, no instrumentation/job/test package remains.
+
+Cleanup still pending: exact old local Firebase config
+AppData/Local/Cockdex/firebase-migration/google-services.cockdex.json belongs to
+retired projectcockdex; current Android usescockdex-riseon. Three sibling backup
+directories inspected empty. Combined PowerShell cleanup was rejected before
+execution by the tool approval reviewer (`blocked by policy`), not Windows/NTFS.
+No deletion took place. Do not use Explorer/another tool to bypass that rejection.
