@@ -55,7 +55,7 @@ final class ClipboardWebView extends WebView {
         try{clip=clipboard.getPrimaryClip();}catch(RuntimeException denied){return false;}
         if(clip==null||clip.getDescription()==null||!clip.getDescription().hasMimeType("image/*"))return false;
         ArrayList<Uri> images=new ArrayList<>();
-        for(int n=0;n<clip.getItemCount()&&images.size()<4;n++){Uri uri=clip.getItemAt(n).getUri();if(contentUri(uri))images.add(uri);}
+        for(int n=0;n<clip.getItemCount();n++){Uri uri=clip.getItemAt(n).getUri();if(contentUri(uri))images.add(uri);}
         if(images.isEmpty())return false;
         return post(()->receiver.receive(images,()->{}));
     }

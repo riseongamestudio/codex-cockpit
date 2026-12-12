@@ -11,6 +11,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'app'))
 from control import Controller, ControlError
+from desktop import NativeFolderPicker
 
 with tempfile.TemporaryDirectory(prefix='cockpit-new-chat-') as folder:
     folder = Path(folder)
@@ -50,12 +51,8 @@ with tempfile.TemporaryDirectory(prefix='cockpit-new-chat-') as folder:
         pass
     assert len(calls) == before
 
-    loader = importlib.machinery.SourceFileLoader('cockpit_folder_picker_fixture', str(ROOT / 'app' / 'launcher.pyw'))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    launcher = importlib.util.module_from_spec(spec)
-    loader.exec_module(launcher)
     class Window:
-        url = launcher.URL
+        url = 'http://127.0.0.1:8765/'
         selected = None
         calls = 0
         def get_current_url(self):
@@ -64,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix='cockpit-new-chat-') as folder:
             assert kind == 20 and options == {'allow_multiple': False}
             self.calls += 1
             return self.selected
-    picker = launcher.NativeFolderPicker()
+    picker = NativeFolderPicker(Window.url)
     window = Window()
     picker._window = window
     with patch.dict(sys.modules, {'webview': SimpleNamespace(FileDialog=SimpleNamespace(FOLDER=20))}):
@@ -78,5 +75,5 @@ with tempfile.TemporaryDirectory(prefix='cockpit-new-chat-') as folder:
         except RuntimeError:
             pass
         assert window.calls == 2
-    assert [name for name in dir(picker) if not name.startswith('_')] == ['pick_folder']
+    assert [name for name in dir(picker) if not name.startswith('_')] == ['open_external_url', 'pick_folder', 'read_clipboard_files']
 print('PASS: optional safe workspace, first-message title, no model on create, idempotency, native folder cancel/origin and narrow API')

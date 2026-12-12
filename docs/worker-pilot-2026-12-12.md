@@ -1,6 +1,6 @@
 # Worker pilot — 2026-12-12
 
-**Checkpoint mới: owner đã được nạp; live worker pilot vẫn NOT_RUN.** Các phần
+**Checkpoint mới: owner đã được nạp; active pilot PASS, idle wake NOT_RUN.** Các phần
 activation/NOT_READY bên dưới là kế hoạch và snapshot lịch sử, không còn là mô
 tả owner hiện tại và không được dùng để restart thêm. Root xác nhận lần reload
 phối hợp đã mở main PID `77068`, Relay `28552`, engine `85768`, epoch có tiền tố
@@ -31,7 +31,20 @@ Agent audit không tự gửi/register event, khởi chạy gateway/worker, hay 
 không copy candidate plan/ZIP cũ lên live. Root phải lấy readiness mới của đúng
 Main `01a2687c-d9ac-7ce0-bfd0-59f0cdeb7548`, rồi đo riêng active và idle. Owner
 capability PASS chỉ là điều kiện trước; chưa có receipt hay quan sát Main cho
-event thật.
+event thật ở checkpoint trước. Sau đó root đã đo active case thành công:
+
+- Event `3560c3c4-b444-4800-a3fa-8cff41bcd73f`, genuine worker
+  `01a26a83-6d2a-7b63-824d-54f38ad70053`, đúng Main ở trên.
+- Main xác nhận rõ đã quan sát và xử lý; gửi lại cùng UUID/nội dung trả cùng
+  accepted receipt, native typed history chỉ có một output đúng event.
+- Bằng chứng: `work/worker-active-live-pilot.json`. Không replay event uncertain.
+- Idle wake chưa chạy; active PASS không thay thế phép đo idle độc lập.
+
+Windows package kế tiếp kèm `CockdexWorker.exe` và
+`worker-package-manifest.json`; lệnh này dùng cùng parser mà không cần Python
+ngoài. Chỉ `serve` rõ ràng mới mở gateway; không autostart hay bootstrap Desktop.
+Phần lệnh checkout dưới đây vẫn dành cho coordinator, còn cú pháp bản cài đặt
+ở [worker-gateway-cli.md](worker-gateway-cli.md).
 
 ## Lệnh hiện tại để root phối hợp, chưa thực thi
 

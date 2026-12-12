@@ -67,7 +67,15 @@ Relay nhận yêu cầu trực tiếp từ Desktop đang ở giai đoạn thử 
 
 ## Build và kiểm tra
 
-Windows: Python 3.11 x64, chạy `./scripts/build-windows.ps1`. Script cài dependency đã pin trong `.build-env`, đóng gói Python, kiểm tra backend rỗng, WebView2 native và mDNS, rồi xuất ZIP cùng SHA-256.
+Windows: Python 3.11 x64, chạy `./scripts/build-windows.ps1`. Script kiểm dependency đã pin trong `.build-env` và chỉ cài lại khi thiếu/khác phiên bản, đóng gói Python, kiểm tra backend rỗng, WebView2 native và mDNS, rồi xuất ZIP cùng SHA-256.
+
+Windows ZIP kèm CLI độc lập `CockdexWorker.exe` để worker báo kết quả về một Main
+đã được supervisor đăng ký. Không cần `.build-env` trên máy sử dụng:
+`CockdexWorker.exe --help`; gateway chỉ mở khi chạy rõ `CockdexWorker.exe serve`.
+CLI không tự khởi động cùng Windows hay mở/restart Codex. Các lệnh
+`capture/register/prepare/send/receipt/reconcile` và quyền supervisor nằm trong
+[hướng dẫn worker](docs/worker-gateway-cli.md); hash artifact/source được ghi trong
+`worker-package-manifest.json`. Active pilot đã qua; idle wake chưa được đo.
 
 Source: `.build-env/Scripts/python.exe app/main.py`; backend: thêm `--backend --port 8765`. Tests Python nằm trong `tests/`; UI: `npm ci`, `npm test`. Android: xem [android/README.md](android/README.md), khóa ký giữ ngoài repository.
 

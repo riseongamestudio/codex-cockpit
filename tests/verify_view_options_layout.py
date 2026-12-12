@@ -10,7 +10,7 @@ import webview
 
 APP = Path(__file__).resolve().parents[1] / 'app'
 source = (APP / 'index.html').read_text(encoding='utf-8')
-inline = re.findall(r'<script>(.*?)</script>', source, re.S)[0]
+inline = next(script for script in re.findall(r'<script>(.*?)</script>', source, re.S) if '// PURE_START:' in script)
 html = re.sub(r'<script\b[^>]*>.*?</script>', '', source, flags=re.S)
 for file in ('chat-filters.css', 'control.css', 'accounts.css', 'chat-shell.css', 'view-options.css'):
     html = html.replace(f'<link rel="stylesheet" href="/{file}">', '<style>' + (APP / file).read_text(encoding='utf-8') + '</style>')

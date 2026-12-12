@@ -22,9 +22,35 @@ must be measured against the real owner before this capability is released.
 
 ## Supervisor setup
 
-Commands below are from the Cockdex checkout and use its Python3.11 build
-environment. Source install layout is the only implemented distribution for
-this candidate; no bundled standalone EXE/MCP tool has been published.
+Windows packaging now builds the standalone console `CockdexWorker.exe` beside
+`Cockdex.exe`, with `worker-package-manifest.json`. It contains the same CLI
+parser/runtime and needs no external Python installation. It does not autostart
+the gateway, install a service/task, activate Desktop, or grant a Desktop caller
+identity. This packaging candidate is not a claim of a published release.
+
+From an installed/extracted Windows directory, the executable replaces the
+checkout Python+script prefix in every command below:
+
+```powershell
+.\CockdexWorker.exe --help
+.\CockdexWorker.exe serve
+# Separate supervisor terminal: supply the real captured worker evidence.
+.\CockdexWorker.exe register --thread-started-file C:\Work\AppWorker\started.json `
+  --worker-rollout-file C:\Users\NGDtuanh\.codex\sessions\<actual-rollout>.jsonl `
+  --main-thread-id <existing-loaded-Main-UUID> --name AppWorker `
+  --credentials C:\Work\AppWorker\credentials.json
+.\CockdexWorker.exe prepare --kind completed --text-file C:\Work\AppWorker\result.txt `
+  --event-file C:\Work\AppWorker\completed.event.json
+.\CockdexWorker.exe send --credentials C:\Work\AppWorker\credentials.json `
+  --event-file C:\Work\AppWorker\completed.event.json
+.\CockdexWorker.exe receipt --credentials C:\Work\AppWorker\credentials.json `
+  --event-file C:\Work\AppWorker\completed.event.json
+```
+
+The `serve` command stays in its own foreground supervisor terminal; the other
+commands use a second terminal. `register` is a supervisor operation, and requires
+actual `capture` output as described below. Do not copy placeholder UUIDs/paths.
+For checkout development, commands use the Python3.11 build environment:
 
 Start the gateway explicitly in a supervisor terminal:
 
@@ -75,9 +101,10 @@ Keep `$workerExit` before any later command changes `$LASTEXITCODE`; choose
 the entire stdout log as a report: it may contain tool data. `capture` accepts
 exactly one `thread.started`, checks the real executor rollout, and refuses
 conflicting/ambiguous evidence. The pipeline pattern and parser are tested with
-synthetic executor output; this candidate has not launched a real worker or
-measured Main wake. The normal installed `codex exec` help confirms the command
-flags, but this is not a claim that the complete pilot has already passed.
+synthetic executor output. A genuine active-Main pilot subsequently passed with
+exact observed worker identity, a native tool-output item and Main's explicit
+observed/processed acknowledgment; see live evidence below. Idle wake remains
+unmeasured. The command example is not a claim that every pilot gate passed.
 
 Enroll that worker into one exact existing, loaded, non-agent Desktop chat:
 
@@ -219,10 +246,27 @@ Admin-only reconciliation tests cover wrong binding/output, absent evidence,
 read failure, prepared-file CLI recovery, and the actual native item wrapper
 returned through Relay HTTP. They assert that recovery adds only read calls.
 
-This evidence proves the local gateway boundary and its failure handling. It
-does not prove current Main delivery, a real model turn, queued busy-owner
-behavior, Desktop notification rendering, or idle-after-final wake. No user
-chat, active job, app configuration, or running Relay was changed by the test.
+These isolated suites prove the local gateway boundary and failure handling;
+they do not themselves prove Main behavior or Desktop notification rendering.
+No user chat, active job, app configuration, or running Relay was changed by
+those isolated tests. The separate live measurement below has a narrower scope.
+
+## Actual active-Main pilot
+
+`work/worker-active-live-pilot.json` records genuine worker
+`01a26a83-6d2a-7b63-824d-54f38ad70053`, Main
+`01a2687c-d9ac-7ce0-bfd0-59f0cdeb7548`, event
+`3560c3c4-b444-4800-a3fa-8cff41bcd73f`. Main explicitly acknowledged observation
+and processing. Sending the same immutable event UUID again returned the same
+accepted receipt; exact typed native history contained one matching output.
+No uncertain native replay was performed. This establishes active handoff and
+Main processing for this event. Idle-after-final wake is **NOT_RUN**, and no
+claim of every host/version or Desktop notification behavior follows from it.
+
+The standalone frozen packaging smoke uses only local fixture `capture` and
+`prepare` commands plus `--help`. It tests `completed`, `blocked`, and `failed`,
+durable files and idempotent capture without starting a model, gateway or native
+event. It does not replace the live protocol pilot.
 
 ## Installed CLI capture measurement
 

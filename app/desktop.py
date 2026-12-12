@@ -277,12 +277,18 @@ class StartupPreference:
                     'command_matches': matches, 'supported': supported, 'error': error, 'show_window': show_window}
 
     def show_window(self):
+        return self.read_show_window(self.path.parent)
+
+    @staticmethod
+    def read_show_window(settings_folder, default=False):
+        """Read launch visibility without registry migration or startup writes."""
+        path = Path(settings_folder) / 'desktop-settings.json'
         try:
-            if self.path.stat().st_size <= 8192:
-                return json.loads(self.path.read_text(encoding='utf-8')).get('show_window') is True
+            if path.stat().st_size <= 8192:
+                return json.loads(path.read_text(encoding='utf-8')).get('show_window') is True
         except (OSError, ValueError, TypeError, AttributeError):
             pass
-        return False
+        return default
 
     def ensure_default(self):
         if os.name == 'nt' and not self.path.exists():

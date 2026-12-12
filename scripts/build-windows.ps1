@@ -9,8 +9,27 @@ if (-not (Test-Path -LiteralPath $buildPython)) {
 }
 & $buildPython -c "import struct,sys; assert sys.version_info[:2] == (3,11) and struct.calcsize('P') == 8, 'Build requires Python 3.11 x64'"
 if ($LASTEXITCODE -ne 0) { throw 'Build environment must use Python 3.11 x64.' }
-& $buildPython -m pip install --disable-pip-version-check -r requirements-build.txt
-if ($LASTEXITCODE -ne 0) { throw 'Dependency install failed.' }
+$dependencyCheck = @'
+from pathlib import Path
+from importlib.metadata import PackageNotFoundError, version
+missing = []
+for row in Path('requirements-build.txt').read_text(encoding='utf-8').splitlines():
+    row = row.split('#', 1)[0].strip()
+    if not row:
+        continue
+    name, expected = row.split('==', 1)
+    try:
+        if version(name) != expected:
+            missing.append(name)
+    except PackageNotFoundError:
+        missing.append(name)
+raise SystemExit(1 if missing else 0)
+'@
+& $buildPython -c $dependencyCheck
+if ($LASTEXITCODE -ne 0) {
+    & $buildPython -m pip install --disable-pip-version-check -r requirements-build.txt
+    if ($LASTEXITCODE -ne 0) { throw 'Dependency install failed.' }
+}
 & $buildPython scripts/collect-notices.py
 if ($LASTEXITCODE -ne 0) { throw 'Notice collection failed.' }
 & $buildPython -m PyInstaller --noconfirm --clean Cockdex.spec
@@ -19,8 +38,13 @@ if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Desktop relay helper build failed.' }
 & $buildPython -m PyInstaller --noconfirm --clean CockdexInput.spec
 if ($LASTEXITCODE -ne 0) { throw 'Cockdex human-input helper build failed.' }
+& $buildPython -m PyInstaller --noconfirm --clean CockdexWorker.spec
+if ($LASTEXITCODE -ne 0) { throw 'Cockdex worker CLI build failed.' }
 $outputFolder = Join-Path $repoRoot 'dist\Cockdex'
 Copy-Item -LiteralPath (Join-Path $repoRoot 'dist\CockdexInput.exe') -Destination $outputFolder -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'dist\CockdexWorker.exe') -Destination $outputFolder -Force
+& $buildPython scripts/worker-package-manifest.py (Join-Path $outputFolder 'CockdexWorker.exe') --output (Join-Path $outputFolder 'worker-package-manifest.json')
+if ($LASTEXITCODE -ne 0) { throw 'Worker package manifest failed.' }
 $relayFolder = Join-Path $outputFolder 'desktop-relay'
 New-Item -ItemType Directory -Path $relayFolder -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot 'dist\CodexDesktopRelay.exe') -Destination $relayFolder -Force
@@ -38,6 +62,8 @@ if (Test-Path -LiteralPath (Join-Path $repoRoot 'Enable-Phone.ps1')) {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'Enable-Phone.cmd') -Destination $outputFolder
 }
 if (-not $SkipSmoke) {
+    & $buildPython scripts/smoke-worker-frozen.py (Join-Path $outputFolder 'CockdexWorker.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Frozen worker offline smoke test failed.' }
     & $buildPython scripts/smoke-frozen.py (Join-Path $outputFolder 'Cockdex.exe')
     if ($LASTEXITCODE -ne 0) { throw 'Frozen backend smoke test failed.' }
     & $buildPython scripts/smoke-discovery.py (Join-Path $outputFolder 'Cockdex.exe')

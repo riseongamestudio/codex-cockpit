@@ -94,6 +94,20 @@ def launch_url():
     return URL
 
 
+def launch_background(settings_folder):
+    """Apply saved visibility to fresh and existing ordinary app launches.
+
+    Explicit navigation/tray Open still shows a window. A first manual launch
+    with no settings remains visible so the user can configure/pair the app.
+    """
+    if launch_url() != URL or '--show' in sys.argv[1:]:
+        return False
+    if '--background' in sys.argv[1:]:
+        return True
+    from desktop import StartupPreference
+    return not StartupPreference.read_show_window(settings_folder, default=True)
+
+
 def register_protocol():
     import winreg
     runner = Path(sys.executable)
@@ -243,12 +257,16 @@ class DesktopWindow:
         self.process = self.connection = self.closing = None
 
 
-def exit_cockpit():
+def exit_cockpit(*, confirm_busy=True, result=None):
     try:
-        desktop_request('desktop/shutdown', {'force': False})
+        response = desktop_request('desktop/shutdown', {'force': False})
+        if result is not None and isinstance(response, dict):
+            result['backend_pid'] = response.get('pid')
     except urllib.error.HTTPError as error:
         if error.code != 409:
             raise
+        if not confirm_busy:
+            return False
         choice = ctypes.windll.user32.MessageBoxW(None,
             'Có tác vụ hoặc câu hỏi đang chờ. Thoát sẽ dừng các tác vụ do Cockdex quản lý.\n\nBạn muốn thoát?',
             'Cockdex', 0x24)
@@ -258,6 +276,8 @@ def exit_cockpit():
     except urllib.error.URLError:
         if listening():
             raise
+        if result is not None:
+            result['backend_absent'] = True
         return True
     return True
 
@@ -304,6 +324,22 @@ def run_desktop(actions, initial_url, background):
                         tray.set_tooltip('Cockdex')
                 elif action == 'pet':
                     desktop_request('pet', {'enabled': True, 'show': True})
+                elif action == 'quit':
+                    # The authenticated updater command never opens a modal or
+                    # silently stops tasks; a busy caller can retry later.
+                    tray.hide_icon()
+                    shutdown = {}
+                    try:
+                        accepted = exit_cockpit(confirm_busy=False, result=shutdown)
+                    except Exception:
+                        value.put({'status': 'error'})
+                        tray.restore_icon()
+                        logging.exception('Desktop shutdown command failed')
+                        continue
+                    value.put({'status': 'accepted' if accepted else 'busy', 'pid': os.getpid(), **shutdown})
+                    if accepted:
+                        return
+                    tray.restore_icon()
                 elif action == 'exit':
                     if exit_cockpit():
                         return
@@ -319,8 +355,8 @@ def run_desktop(actions, initial_url, background):
 
 
 class WindowGate:
-    """One tray owner per user; later launches ask it to open the window."""
-    def __init__(self, activate):
+    """One tray owner; only an explicit visible launch activates its window."""
+    def __init__(self, activate, *, activate_window=True, quit_action=None):
         from multiprocessing.connection import Client, Listener
         self.handle = None
         self.listener = None
@@ -338,6 +374,8 @@ class WindowGate:
         pipe = r'\\.\pipe\Cockdex.NativeWindow'
         if existed:
             self.primary = False
+            if not activate_window:
+                return
             for _ in range(30):
                 try:
                     key = key_file.read_bytes()
@@ -360,6 +398,17 @@ class WindowGate:
                         if not client.poll(2):
                             continue
                         url = client.recv()
+                        if url == {'command': 'quit', 'version': 1}:
+                            if quit_action is None:
+                                client.send({'status': 'unsupported'})
+                            else:
+                                result = Queue(maxsize=1)
+                                quit_action(result)
+                                try:
+                                    client.send(result.get(timeout=12))
+                                except Empty:
+                                    client.send({'status': 'timeout'})
+                            continue
                     if not isinstance(url, str) or len(url) > 1000 or not url.startswith(URL):
                         continue
                     activate(url)
@@ -379,8 +428,87 @@ class WindowGate:
             self.handle = None
 
 
+def quit_existing(timeout=20):
+    """Request graceful exit only; never create a mutex, key, backend or window.
+
+    Exit codes: 0 stopped/absent, 2 busy, 3 timeout/error, 4 old protocol.
+    The daemon worker bounds even a stuck pipe connection/authentication.
+    """
+    from multiprocessing.connection import Client
+    completed = threading.Event()
+    outcome = {'code': 3}
+    deadline = time.monotonic() + timeout
+
+    def request():
+        try:
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel.OpenMutexW.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_wchar_p]
+            kernel.OpenMutexW.restype = ctypes.c_void_p
+            kernel.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
+            kernel.OpenProcess.restype = ctypes.c_void_p
+            kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+            handle = kernel.OpenMutexW(0x100000, False, 'Local\\Cockdex.NativeWindow')
+            if not handle:
+                # Do not report success for an orphaned live backend.
+                outcome['code'] = 0 if ctypes.get_last_error() == 2 and not listening() else 3
+                return
+            kernel.CloseHandle(handle)
+            key = (APP_DATA / 'window-ipc.key').read_bytes()
+            with Client(r'\\.\pipe\Cockdex.NativeWindow', family='AF_PIPE', authkey=key) as client:
+                client.send({'command': 'quit', 'version': 1})
+                if not client.poll(max(0, deadline - time.monotonic())):
+                    return
+                try:
+                    reply = client.recv()
+                except EOFError:
+                    outcome['code'] = 4  # Old launcher ignores non-URL commands.
+                    return
+            if not isinstance(reply, dict):
+                return
+            status = reply.get('status')
+            if status != 'accepted':
+                outcome['code'] = {'busy': 2, 'unsupported': 4}.get(status, 3)
+                return
+            pid = reply.get('pid')
+            if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 or pid == os.getpid():
+                return
+            backend_pid = reply.get('backend_pid')
+            if backend_pid is None and reply.get('backend_absent') is not True:
+                return
+            if backend_pid is not None and (not isinstance(backend_pid, int) or isinstance(backend_pid, bool)
+                                            or backend_pid <= 0 or backend_pid in (pid, os.getpid())):
+                return
+            for process_id in [pid, *([backend_pid] if backend_pid is not None else [])]:
+                handle = kernel.OpenProcess(0x100000, False, process_id)
+                if handle:
+                    try:
+                        remaining = max(0, int((deadline - time.monotonic()) * 1000))
+                        if kernel.WaitForSingleObject(handle, remaining) != 0:
+                            return
+                    finally:
+                        kernel.CloseHandle(handle)
+                elif ctypes.get_last_error() != 87:  # Already exited is fine.
+                    return
+            while listening():
+                if time.monotonic() >= deadline:
+                    return
+                time.sleep(.1)
+            outcome['code'] = 0
+        except Exception:
+            logging.exception('Could not confirm Cockdex shutdown')
+        finally:
+            completed.set()
+
+    threading.Thread(target=request, daemon=True, name='cockdex-quit').start()
+    completed.wait(timeout)
+    return outcome['code'] if completed.is_set() else 3
+
+
 
 def main():
+    if sys.argv[1:] == ['--quit']:
+        return quit_existing()
     try:
         if notification_tap() is not None:
             return 0
@@ -404,7 +532,9 @@ def main():
     gate = None
     actions = Queue()
     try:
-        gate = WindowGate(lambda url: actions.put(('show', url)))
+        background = launch_background(APP_DATA)
+        gate = WindowGate(lambda url: actions.put(('show', url)), activate_window=not background,
+                          quit_action=lambda reply: actions.put(('quit', reply)))
         if not gate.primary:
             return 0
         register_protocol()
@@ -422,7 +552,7 @@ def main():
         except OSError:
             logging.exception('Could not register Monitor notification identity')
         start_server()
-        run_desktop(actions, launch_url(), '--background' in sys.argv[1:])
+        run_desktop(actions, launch_url(), background)
         return 0
     except Exception as error:
         logging.exception("Desktop startup failed")

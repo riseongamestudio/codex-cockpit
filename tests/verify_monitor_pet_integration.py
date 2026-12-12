@@ -3,6 +3,7 @@ from email.message import Message
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -150,7 +151,7 @@ with tempfile.TemporaryDirectory() as temporary:
     assert call('/api/control/pet/action', {'action': 'open_thread'}, key=child_key, origin='http://evil.example')[0] == 403
     startup = []
     m.desktop_preferences = lambda: SimpleNamespace(snapshot=lambda: {'enabled': False, 'supported': True},
-        update=lambda value: startup.append(value) or {'enabled': value})
+        update=lambda value, show_window=None: startup.append(value) or {'enabled': value})
     assert call('/api/control/desktop')[0] == 403
     assert call('/api/control/desktop', auth=True)[0] == 200
     assert call('/api/control/desktop', {'startup': True}, auth=True)[0] == 401
@@ -163,7 +164,8 @@ with tempfile.TemporaryDirectory() as temporary:
     with m.CONTROL.lock:
         m.CONTROL.threads['fixture'] = {'status': 'running'}
     assert call('/api/control/desktop/shutdown', {}, auth=True, csrf_value=csrf)[0] == 409
-    assert call('/api/control/desktop/shutdown', {'force': True}, auth=True, csrf_value=csrf)[0] == 200
+    shutdown=call('/api/control/desktop/shutdown', {'force': True}, auth=True, csrf_value=csrf)
+    assert shutdown == (200, {'accepted': True, 'pid': os.getpid()})
     with m.CONTROL.lock:
         m.CONTROL.threads.clear()
     reads = []

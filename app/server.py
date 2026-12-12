@@ -2924,7 +2924,7 @@ class Handler(BaseHTTPRequestHandler):
                 busy = busy or bool(HUMAN_INPUT.pending())
                 if busy and not body.get('force'):
                     raise ControlError('Có tác vụ hoặc yêu cầu đang chờ. Thoát sẽ dừng các tác vụ do Cockdex quản lý.', 409)
-                self.json(200, {'accepted': True})
+                self.json(200, {'accepted': True, 'pid': os.getpid()})
                 threading.Thread(target=self.server.shutdown, name='cockpit-shutdown', daemon=True).start()
                 return
             if route == '/api/control/pair':

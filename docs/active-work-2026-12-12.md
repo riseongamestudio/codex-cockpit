@@ -2,6 +2,39 @@
 
 ## Live continuation checkpoint 20:20 +07
 
+21:26 authoritative current update (supersedes all earlier pending-reload text):
+corrected automatic reload completed, main77068 and canonical28552/85768 epoch
+43a961fa… actual9fd helper alive and worker flags verified. All other chats were
+resumed. One-shot task and heartbeat removed. No new restart is needed.
+Native Android one-tap Send and original async question reply both actually
+reached root; gallery/draft-viewer and real external camera completed on5558.
+Main received/processed genuineCLI active event3560c3c4…; sameUUID retry gave
+one original typed item. Separate IdlePilot genuine worker01a26a99… registered
+evente53babb1-1870-40ba-b09c-b82ecb4023c4 PREPARED ONLY, not sent: wait Main's
+fresh IDLE_CASE_READY then natural final and measure60s without bridge/nudge.
+Gateway supervisor source process remains live execsession36755, privateWAL
+~/.cockdex/worker-pilot-20261212/gateway-live-pilot. Do not start a second
+supervisor or regenerate event UUID. Packaged CockdexWorker.exe is included022.
+PC022 installed, actual --quit returned0, ordinary noarg launch tray-only PASS
+without visible owned window. Relay9fd registry/executable preserved. Signed
+Android022/code23 SHA d8c34682c6e7d9f1e7e33b2adb00f0fea3f4d63fb65e8074829aed05211269dd,
+WindowsZIP42a54321408c47b5b9582b66842e9398a0e60226c3694a7740db3234514d0b89.
+87Python+29JS regressions and frozen/Androidlint checks PASS. Public release022
+upload/discovery/hash verification still pending. See docs/validation-022.md.
+
+20:36 ACTUAL ARMED: all5 coordinator checkpoints fresh/held; Main and ABook
+Desktop metadata independently idle. Independent scheduled guard64276 wrote
+durable READY for run78355df4-94ec-472c-863b-59dcd6396d36; readback exactmain55064,
+orphans31984/90812, no activation yet. Binding not_before1797082632.2183373
+(20:37:12 +07), valid_until1797082877.2183373. Root will write exact nonce permit
+only for this run then end its turn before not-before. Never repeat this reload
+on continuation. Read report first, verify new actual main/relay owner, immediately
+send supported resume to Main/ABook/FishSort/Publisher. Heartbeat3ea6b575...
+is the root self-continuation, not worker callback evidence. Preserve guard/report
+until actual result verified; afterward delete completed scheduled task and
+heartbeat through supported tools. Messaging and all remaining checklist stay
+active. New UI fix source a7ac28e + relay4780cb5 pushed in main b29b56e.
+
 20:33 update: static hotfix commit a7ac28e is installed under Cockdex/_internal.
 Actual HTTP GET /, /control.js and /control.css confirms new markers. Focused
 assistant-control presentation tests PASS; complete/mixed-prose/streaming/lazy

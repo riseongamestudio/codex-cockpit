@@ -28,7 +28,7 @@ import org.json.JSONObject;
 
 /** Outbound-only typed image chunks into the focused composer attachment pipeline. */
 final class NativeImagePaste {
-    static final int MAX_IMAGES=4,MAX_BYTES=20*1024*1024,RAW_CHUNK=48*1024;
+    static final int MAX_BYTES=20*1024*1024,RAW_CHUNK=48*1024;
     private final WebView web;
     private final BooleanSupplier allowed;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -48,7 +48,7 @@ final class NativeImagePaste {
     }
     NativeImagePaste(WebView value,BooleanSupplier guard){web=value;allowed=guard;}
     void receive(List<Uri> images,Runnable release){
-        if(!allowed.getAsBoolean()||!web.hasFocus()||images==null||images.isEmpty()||images.size()>MAX_IMAGES){release.run();return;}
+        if(!allowed.getAsBoolean()||!web.hasFocus()||images==null||images.isEmpty()){release.run();return;}
         cancel();resume();Session session=new Session(release);current=session;
         session.timeout=()->{if(current==session)fail(session,"Dán ảnh quá lâu. Hãy thử lại.");};main.postDelayed(session.timeout,15000);
         invoke(session,"preparePaste",JSONObject.quote(session.nonce),()->read(session,new ArrayList<>(images)));
@@ -91,7 +91,7 @@ final class NativeImagePaste {
                     byte[] raw=bytes.toByteArray();if(!matches(type,raw))throw new IllegalArgumentException();images.add(new Image(name,type,raw));
                 }
                 main.post(()->{if(!valid(value)){fail(value,null);return;}value.images=images;begin(value);});
-            }catch(Exception failed){main.post(()->fail(value,"Không đọc được ảnh đã dán. Chỉ hỗ trợ PNG, JPG, WebP, GIF; tối đa 4 ảnh và 20 MiB."));}
+            }catch(Exception failed){main.post(()->fail(value,"Không đọc được ảnh đã dán. Chỉ hỗ trợ PNG, JPG, WebP, GIF; tối đa 20 MiB mỗi lần dán."));}
         });
         }catch(java.util.concurrent.RejectedExecutionException busy){fail(value,"Ảnh trước đang dừng. Hãy thử dán lại.");}
     }

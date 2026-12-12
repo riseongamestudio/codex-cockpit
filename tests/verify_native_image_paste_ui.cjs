@@ -25,7 +25,12 @@ function start(f,rows=[{name:'clipboard.png',type:'image/png',size:4}]){assert.e
   assert.equal(f.send.disabled,true,'Image decode remains busy after native transfer ends');assert.equal(f.input.value,'Keep this draft');
   f.decodes.shift()();await tick();assert.equal(f.send.disabled,false);assert.equal(f.w.document.querySelectorAll('.control-attachment img').length,1);assert.equal(f.posts.length,0,'Paste never sends automatically');
  }finally{f.close();}
- for(const bad of [[],[{name:'../bad.png',type:'image/png',size:4}],[{name:'bad.txt',type:'text/plain',size:4}],[{name:'huge.png',type:'image/png',size:20971521}],Array.from({length:5},()=>({name:'a.png',type:'image/png',size:4})),[{name:'a.png',type:'image/png',size:15000000},{name:'b.png',type:'image/png',size:15000000}]]){
+ f=await fixture();try{
+  const rows=Array.from({length:7},(_,index)=>({name:'clipboard-'+index+'.png',type:'image/png',size:4}));start(f,rows);for(let index=0;index<rows.length;index++)assert.equal(f.api.appendPaste(nonce,index,'AQIDBA=='),true);assert.equal(f.api.finishPaste(nonce),true);
+  for(let index=0;index<rows.length;index++){assert.equal(f.decodes.length,1);f.decodes.shift()();await tick();}
+  assert.equal(f.w.document.querySelectorAll('.control-attachment img').length,7,'Native paste keeps every image above the former4-image count cap');assert.equal(f.send.disabled,false);assert.equal(f.input.value,'Keep this draft');assert.equal(f.posts.length,0);
+ }finally{f.close();}
+ for(const bad of [[],[{name:'../bad.png',type:'image/png',size:4}],[{name:'bad.txt',type:'text/plain',size:4}],[{name:'huge.png',type:'image/png',size:20971521}],[{name:'a.png',type:'image/png',size:15000000},{name:'b.png',type:'image/png',size:15000000}]]){
   f=await fixture();try{assert.equal(f.api.preparePaste(nonce),true);assert.equal(f.api.beginPaste(nonce,bad),false);assert.equal(f.send.disabled,false);assert.equal(f.api.finishPaste(nonce),false);}finally{f.close();}
  }
  for(const [index,chunk] of [[1,'AQIDBA=='],[0,'AQIDBAUG'],[0,'!!!!'],[0,'A'.repeat(65540)]]){

@@ -46,6 +46,14 @@ public final class MainActivity extends Activity {
     private static final int TEXT = Color.rgb(236, 236, 236);
     private static final int REQUEST_NOTIFICATIONS = 41;
     private static final int REQUEST_IMAGES = 42;
+    private static final int REQUEST_CAPTURE_BASE = 0x5000;
+    private int nextCaptureRequest=REQUEST_CAPTURE_BASE,pendingCaptureRequest=-1;
+    private Uri pendingCaptureUri;
+    private String pendingCapturePage;
+    private ValueCallback<Uri[]> pendingCaptureCallback;
+    private WebView pendingCaptureWeb;
+    private long pendingCaptureNavigation;
+    private boolean skipGalleryRefreshOnce;
     private ValueCallback<Uri[]> imageCallback;
     private NativeImagePaste nativeImagePaste;
     private InlineImageGallery imageGallery;
@@ -205,7 +213,7 @@ public final class MainActivity extends Activity {
         });
         WebView ownedPage=web;
         nativeImagePaste=new NativeImagePaste(ownedPage,()->attachmentPageReady(ownedPage));
-        imageGallery=new InlineImageGallery(this,root,ownedPage);
+        imageGallery=new InlineImageGallery(this,root,ownedPage,this::startImageCapture);
         web.setOnTouchListener((view,event)->{
             // The photo tray is a native sibling, so its own cell taps never
             // reach this listener. A page touch dismisses it like a keyboard.
@@ -250,6 +258,7 @@ public final class MainActivity extends Activity {
                         String pickerPage=imagePickerPageUrl;
                         imageGallery.show(lastKeyboardHeight,images->{
                             if(imageCallback!=callback)return;
+                            cancelPendingCapture();
                             imageCallback=null;imagePickerOrigin=null;imagePickerPageUrl=null;
                             boolean samePage=attachmentPageReady(view)&&pickerNavigation==navigationGeneration&&java.util.Objects.equals(pickerPage,view.getUrl());
                             if(!samePage&&images!=null)Toast.makeText(MainActivity.this,"Hội thoại đã đổi. Chọn ảnh lại trong hội thoại hiện tại.",Toast.LENGTH_LONG).show();
@@ -286,6 +295,9 @@ public final class MainActivity extends Activity {
                 navigationGeneration++;
                 hideError();
                 showLoading();
+            }
+            @Override public void doUpdateVisitedHistory(WebView view,String url,boolean isReload){
+                if(imageCallback!=null&&!java.util.Objects.equals(imagePickerPageUrl,url))cancelImagePicker();
             }
             @Override public void onPageCommitVisible(WebView view, String url) { dismissLoadingWhenVisible(view,navigationGeneration); }
             @Override public void onPageFinished(WebView view,String url) { dismissLoadingWhenVisible(view,navigationGeneration); connections.refresh(); }
@@ -361,6 +373,7 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelImagePicker() {
+        cancelPendingCapture();
         if(imageGallery!=null)imageGallery.close(false);
         ValueCallback<Uri[]> callback = imageCallback;
         imageCallback = null;
@@ -368,14 +381,58 @@ public final class MainActivity extends Activity {
         imagePickerPageUrl = null;
         if (callback != null) callback.onReceiveValue(null);
     }
+    private void clearPendingCapture(){
+        pendingCaptureUri=null;pendingCapturePage=null;pendingCaptureCallback=null;pendingCaptureWeb=null;pendingCaptureNavigation=-1;pendingCaptureRequest=-1;
+    }
+    private void releaseCapture(Uri uri,boolean delete){
+        if(uri==null)return;
+        try{revokeUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);}catch(SecurityException ignored){}
+        if(delete)try{getContentResolver().delete(uri,null,null);}catch(IllegalArgumentException|SecurityException ignored){}
+    }
+    private void cancelPendingCapture(){
+        Uri uri=pendingCaptureUri;clearPendingCapture();releaseCapture(uri,true);
+    }
     private boolean attachmentPageReady(WebView view){
         if(view==null||view!=web||!resumed||isDestroyed()||setup!=null||origin==null||!view.isAttachedToWindow())return false;
         try{return ServerAddress.sameOrigin(origin,ServerAddress.parse(view.getUrl()));}
         catch(IllegalArgumentException invalid){return false;}
     }
+    private void startImageCapture(){
+        if(pendingCaptureUri!=null||imageCallback==null||imageGallery==null||!imageGallery.isOpen()||!attachmentPageReady(web))return;
+        try{
+            pendingCaptureUri=CaptureProvider.create(this);pendingCapturePage=web.getUrl();
+            pendingCaptureCallback=imageCallback;pendingCaptureWeb=web;pendingCaptureNavigation=navigationGeneration;
+            pendingCaptureRequest=nextCaptureRequest++;if(nextCaptureRequest>0xffff)nextCaptureRequest=REQUEST_CAPTURE_BASE;
+            Intent camera=new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT,pendingCaptureUri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            camera.setClipData(android.content.ClipData.newRawUri("Cockdex camera output",pendingCaptureUri));
+            startActivityForResult(camera,pendingCaptureRequest);
+        }catch(ActivityNotFoundException|java.io.IOException|SecurityException failed){
+            cancelPendingCapture();
+            Toast.makeText(this,"Không mở được camera. Kiểm tra ứng dụng camera rồi thử lại.",Toast.LENGTH_LONG).show();
+        }
+    }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if(requestCode>=REQUEST_CAPTURE_BASE&&requestCode<=0xffff){
+            if(requestCode!=pendingCaptureRequest)return;
+            Uri captured=pendingCaptureUri;String page=pendingCapturePage;
+            ValueCallback<Uri[]> captureCallback=pendingCaptureCallback;WebView captureWeb=pendingCaptureWeb;long captureNavigation=pendingCaptureNavigation;
+            clearPendingCapture();skipGalleryRefreshOnce=true;
+            if(captured==null)return;
+            boolean accepted=false;
+            try{
+                boolean samePage=imageCallback!=null&&imageCallback==captureCallback&&web==captureWeb&&navigationGeneration==captureNavigation
+                    &&imageGallery!=null&&imageGallery.isOpen()&&web!=null&&origin!=null&&setup==null&&!isDestroyed()
+                    &&java.util.Objects.equals(page,web.getUrl())&&ServerAddress.sameOrigin(origin,ServerAddress.parse(web.getUrl()));
+                if(resultCode==RESULT_OK&&samePage){try(android.content.res.AssetFileDescriptor file=getContentResolver().openAssetFileDescriptor(captured,"r")){
+                    if(file!=null&&file.getLength()>0){imageGallery.addCaptured(captured);accepted=true;}
+                }}
+            }catch(java.io.IOException|IllegalArgumentException|SecurityException invalid){accepted=false;}
+            finally{releaseCapture(captured,!accepted);}
+            return;
+        }
         if (requestCode != REQUEST_IMAGES || imageCallback == null) return;
         ValueCallback<Uri[]> callback = imageCallback;
         URI pickerOrigin = imagePickerOrigin;
@@ -389,7 +446,7 @@ public final class MainActivity extends Activity {
                     && java.util.Objects.equals(pickerPage,web.getUrl())&&ServerAddress.sameOrigin(pickerOrigin, ServerAddress.parse(web.getUrl()))) {
                 android.content.ClipData clip = data.getClipData();
                 int count = clip == null ? 1 : clip.getItemCount();
-                for (int index = 0; index < Math.min(count, imagePickerImagesOnly ? 4 : 8); index++) {
+                for (int index = 0; index < count; index++) {
                     Uri uri = clip == null ? data.getData() : clip.getItemAt(index).getUri();
                     if (uri == null || !"content".equals(uri.getScheme())) continue;
                     String mime = getContentResolver().getType(uri);
@@ -762,7 +819,8 @@ public final class MainActivity extends Activity {
         connections.start();
         if (web != null) { web.resumeTimers(); web.onResume(); }
         if(nativeImagePaste!=null)nativeImagePaste.resume();
-        if(imageGallery!=null&&imageGallery.isOpen())imageGallery.refresh();
+        if(imageGallery!=null&&imageGallery.isOpen()&&pendingCaptureUri==null&&!skipGalleryRefreshOnce)imageGallery.refresh();
+        skipGalleryRefreshOnce=false;
         // A cookie/proof check may have been invalidated by onPause before its
         // callback could navigate. Resume that exact selection, never the old page.
         if (setup == null && web != null && preparedNavigationAddress != null) prepareAddress(preparedNavigationAddress);

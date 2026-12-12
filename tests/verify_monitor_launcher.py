@@ -14,7 +14,7 @@ module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.
 loader.exec_module(module)
 
 
-def run_case(background, tray_ready=True, exit_decisions=None, open_from_tray=False):
+def run_case(background, tray_ready=True, exit_decisions=None, open_from_tray=False, ipc_quit=False, ipc_failure=False):
     actions, events = Queue(), []
     tray = None
 
@@ -28,7 +28,10 @@ def run_case(background, tray_ready=True, exit_decisions=None, open_from_tray=Fa
             nonlocal tray
             tray = self
             if background and tray_ready:
-                self.show() if open_from_tray else self.exit()
+                if ipc_quit:
+                    actions.put(('quit', Queue()))
+                else:
+                    self.show() if open_from_tray else self.exit()
             return tray_ready
 
         def close(self):
@@ -68,6 +71,8 @@ def run_case(background, tray_ready=True, exit_decisions=None, open_from_tray=Fa
 
     def request(route, body):
         events.append((route, body))
+        if ipc_failure and route == 'desktop/shutdown' and events.count((route, body)) == 1:
+            raise URLError('fixture unavailable')
 
     fake_desktop = SimpleNamespace(NativeTray=Tray,
                                   native_window=lambda url, *_: events.append(('fallback window', url)))
@@ -75,13 +80,18 @@ def run_case(background, tray_ready=True, exit_decisions=None, open_from_tray=Fa
     decisions = iter(exit_decisions) if exit_decisions else None
     with patch.dict(sys.modules, {'desktop': fake_desktop}), patch.object(module, 'DesktopWindow', Renderer), \
             patch.object(module, 'desktop_request', request), \
-            patch.object(module, 'exit_cockpit', lambda: next(decisions) if decisions else original_exit()), \
+            patch.object(module, 'exit_cockpit', lambda **kwargs: next(decisions) if decisions else original_exit(**kwargs)), \
             patch.object(module, 'desktop_pet', lambda resume: events.append(('pet lifecycle', resume))):
         module.run_desktop(actions, module.URL + '#settings=pet', background)
     return events
 
 
 assert run_case(background=True) == ['tray hidden', ('desktop/shutdown', {'force': False}), 'tray closed']
+assert run_case(background=True, ipc_quit=True) == ['tray hidden', ('desktop/shutdown', {'force': False}), 'tray closed']
+assert run_case(background=True, ipc_quit=True, exit_decisions=[False, True]) == ['tray hidden','tray restored','tray hidden','tray closed']
+with patch.object(module, 'listening', return_value=True):
+    failed_quit = run_case(background=True, ipc_quit=True, ipc_failure=True)
+assert failed_quit == ['tray hidden', ('desktop/shutdown', {'force': False}), 'tray restored', 'tray hidden', ('desktop/shutdown', {'force': False}), 'tray closed']
 assert run_case(background=True, exit_decisions=[False, True]) == ['tray hidden','tray restored','tray hidden','tray closed']
 opened = run_case(background=True, open_from_tray=True)
 assert opened.index('opening acknowledged') < opened.index(('renderer started',module.URL)), 'Visible acknowledgement must precede renderer startup'
@@ -103,6 +113,9 @@ def busy_request(route, body):
 
 
 with patch.object(module, 'desktop_request', busy_request):
+    with patch.object(module.ctypes.windll.user32, 'MessageBoxW', side_effect=AssertionError('Updater must not show modal')):
+        assert not module.exit_cockpit(confirm_busy=False)
+    requests.clear()
     with patch.object(module.ctypes.windll.user32, 'MessageBoxW', lambda *args: 7):
         assert not module.exit_cockpit()
         assert requests == [('desktop/shutdown', {'force': False})]

@@ -163,7 +163,7 @@ def main():
         del sys.argv[1]
         import server
         return server.main()
-    if not webview2_installed():
+    if sys.argv[1:] != ['--quit'] and not webview2_installed():
         message = (
             "Cockdex needs Microsoft Edge WebView2 Runtime.\n\n"
             "Install the Evergreen Runtime, then open Cockdex.exe again:\n"
