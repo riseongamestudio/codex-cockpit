@@ -2,8 +2,8 @@
 
 ## Current continuation checkpoint
 
-PC0.1.24 is built and installed (no Codex restart); public release packaging is
-the remaining publication step in this continuation. Android remains023/code24,
+PC0.1.24 is built, installed and publicly released (no Codex restart), source
+b4b09ed/tagv0.1.24. Android remains023/code24,
 unchanged signed APK. Exact installed PC SHA91d098c239b3918e927cc96fc505f6b5d16d7f66122076f24ba6fa1fd07fd05e;
 worker1bec/activeRelay9fd/pairedidentity are unchanged.95Python/33JS passed,
 including39publisher fixtures, plus frozenbackend/nativeWebView2smokes.
@@ -31,6 +31,19 @@ projectcockdex (currentAndroid=cockdex-riseon), then removed with a narrower
 single-file PowerShell operation. The3verified-empty migration/backupdirs and
 the actual024installbackup were removed separately after native/health proof.
 Earlier combined-review rejection remains historical, not an NTFS error.
+
+Public024 Windows ZIP SHA7b57c1b0f9a500735415a786ac3c81ee2fc36758676be55fbe51d251b7560501;
+bridgeaddonZIP SHAa0bd362d83e53b147fcc4793e898530dd768aa1ad6cccd00fdcd05624b1f5e57.
+GitHub's uploaded asset digests match both. Actual installed updatechecker reports
+PCcurrent/latest024 and Androidlatest023; old016/020/021/022 phones are offered023,
+current023 is correctly latest. work/release024-readback.json.
+
+Root also attempted the live Claude gate through official computer-use: launched
+the existing installed app (previously closed), searched for the old conversation,
+and closed only that newly opened window after no exact eligible session was
+found. Supported bridge list_claude_sessions remained empty. No new/CLI chat,
+message, arbitrary alternate recipient or user-job interruption was used to
+manufacture future-send proof. Root-owned temp WebView profile was removed.
 
 No peer/global HOLD, Codex restart or OPPO action is pending. The root-owned
 emulator5558 has not been touched in this continuation. Remaining verification
