@@ -1,7 +1,11 @@
 """Authenticated control of sessions owned by this monitor's Codex App Server."""
 from collections import deque
+import calendar
 import copy
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -12,6 +16,8 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import base64
+import binascii
 import threading
 import time
 import uuid
@@ -21,6 +27,51 @@ class ControlError(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+MAX_INPUT_IMAGES = 4
+MAX_INPUT_IMAGE_BYTES = 2 * 1024 * 1024
+_IMAGE_PREFIXES = {
+    'image/png': b'\x89PNG\r\n\x1a\n',
+    'image/jpeg': b'\xff\xd8\xff',
+    'image/gif': (b'GIF87a', b'GIF89a'),
+    'image/webp': b'RIFF',
+}
+
+
+def _input_images(value):
+    """Validate Cockdex image data before putting it on the native turn wire."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_INPUT_IMAGES:
+        raise ControlError('Số ảnh đính kèm không hợp lệ', 400)
+    result = []
+    for image in value:
+        if not isinstance(image, str) or len(image) > 4 * 1024 * 1024:
+            raise ControlError('Ảnh đính kèm quá lớn hoặc không hợp lệ', 413)
+        head, separator, encoded = image.partition(',')
+        if not separator or not head.startswith('data:image/') or not head.endswith(';base64'):
+            raise ControlError('Ảnh phải là dữ liệu base64 hợp lệ', 400)
+        mime = head[5:-7]
+        signature = _IMAGE_PREFIXES.get(mime)
+        if signature is None:
+            raise ControlError('Định dạng ảnh chưa được hỗ trợ', 415)
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error):
+            raise ControlError('Ảnh đính kèm không hợp lệ', 400) from None
+        if not raw or len(raw) > MAX_INPUT_IMAGE_BYTES:
+            raise ControlError('Ảnh đính kèm phải nhỏ hơn 2 MiB', 413)
+        if mime == 'image/webp':
+            valid = raw.startswith(b'RIFF') and len(raw) >= 12 and raw[8:12] == b'WEBP'
+        elif isinstance(signature, tuple):
+            valid = raw.startswith(signature)
+        else:
+            valid = raw.startswith(signature)
+        if not valid:
+            raise ControlError('Nội dung ảnh không khớp định dạng đã khai báo', 400)
+        result.append(image)
+    return result
 
 
 def identifier(value):
@@ -59,51 +110,313 @@ def runtime_notice(error, will_retry=False):
     return notice
 
 
-def validate_form(schema, value, depth=0):
-    """MCP elicitation's supported primitive/object form subset; fail closed."""
+def validate_approval_decision(params, decision, file_change=False):
+    """Native decision variants; persistent rules must match the owner's proposal."""
+    offered = params.get('availableDecisions')
+    if offered is not None and decision not in offered:
+        raise ControlError('Lựa chọn không được yêu cầu')
+    if isinstance(decision, str) and decision in {'accept', 'acceptForSession', 'decline', 'cancel'}:
+        return
+    if not file_change and isinstance(decision, dict):
+        proposal = params.get('proposedExecpolicyAmendment')
+        if (isinstance(proposal, list) and proposal and all(isinstance(v, str) for v in proposal)
+                and decision == {'acceptWithExecpolicyAmendment': {'execpolicy_amendment': proposal}}):
+            return
+        for proposal in params.get('proposedNetworkPolicyAmendments') or []:
+            if (isinstance(proposal, dict)
+                    and decision == {'applyNetworkPolicyAmendment': {'network_policy_amendment': proposal}}):
+                return
+    raise ControlError('Lựa chọn chấp thuận không hợp lệ')
+
+
+def validate_permission_response(params, answer):
+    """Preserve native optional review/scope fields without expanding a grant."""
+    if (not isinstance(answer, dict) or 'permissions' not in answer
+            or set(answer) - {'permissions', 'scope', 'strictAutoReview'}):
+        raise ControlError('Đáp án cấp quyền không hợp lệ')
+    if 'scope' in answer and answer['scope'] not in ('turn', 'session'):
+        raise ControlError('Phạm vi quyền không hợp lệ')
+    if 'strictAutoReview' in answer and answer['strictAutoReview'] is not None and type(answer['strictAutoReview']) is not bool:
+        raise ControlError('Lựa chọn kiểm tra lệnh không hợp lệ')
+    requested, granted = params.get('permissions'), answer['permissions']
+    if (not isinstance(requested, dict) or not isinstance(granted, dict)
+            or set(granted) - {'network', 'fileSystem'}):
+        raise ControlError('Quyền không hợp lệ')
+
+    def same_json(left, right):
+        # Permission profiles contain booleans and unsigned integer fields:
+        # Python's True==1 must not turn a malformed numeric grant into consent.
+        if type(left) is not type(right):
+            return False
+        if isinstance(left, dict):
+            return set(left) == set(right) and all(same_json(left[key], right[key]) for key in left)
+        if isinstance(left, list):
+            return len(left) == len(right) and all(same_json(a, b) for a, b in zip(left, right))
+        return left == right
+
+    for key, value in granted.items():
+        if value is not None and not isinstance(value, dict):
+            raise ControlError('Quyền không hợp lệ')
+        if key not in requested or not same_json(value, requested[key]):
+            raise ControlError('Không được cấp quyền ngoài yêu cầu')
+    # scope omission means the engine's declared default turn; do not insert or
+    # enable strictAutoReview when the original answer did not specify it.
+    return copy.deepcopy(answer)
+
+
+def elicitation_metadata(params, answer):
+    """Only forward persistence explicitly offered by this native approval."""
+    if '_meta' not in answer:
+        return None
+    meta, offered = answer['_meta'], params.get('_meta') or {}
+    choices = offered.get('persist')
+    choices = choices if isinstance(choices, list) else [choices]
+    if (answer.get('action') != 'accept' or params.get('mode') == 'url'
+            or offered.get('codex_approval_kind') != 'mcp_tool_call'
+            or not isinstance(meta, dict) or set(meta) != {'persist'}
+            or meta['persist'] not in ('session', 'always') or meta['persist'] not in choices):
+        raise ControlError('Phạm vi chấp thuận không được yêu cầu')
+    return copy.deepcopy(meta)
+
+
+_FORM_KEYWORDS = {'type', 'title', 'description', 'default', '$schema', 'properties', 'required',
+                  'minLength', 'maxLength', 'format', 'minimum', 'maximum', 'items', 'minItems',
+                  'maxItems', 'enum', 'enumNames', 'const', 'oneOf', 'anyOf', 'additionalProperties'}
+_FORM_FORMATS = {'email', 'uri', 'date', 'date-time'}
+_URI_CHARACTER = r"(?:[A-Za-z0-9._~!$&'()*+,;=\-]|%[0-9A-Fa-f]{2})"
+
+
+def _check_form_schema(schema, depth=0):
+    """Reject unsupported assertions, including optional fields, before accepting data."""
+    if depth > 8 or not isinstance(schema, dict) or set(schema) - _FORM_KEYWORDS:
+        raise ControlError('Biểu mẫu này cần xử lý tại ứng dụng gốc')
+    if schema.get('type') is not None and schema['type'] not in ('object', 'string', 'number', 'integer', 'boolean', 'array'):
+        raise ControlError('Biểu mẫu này cần xử lý tại ứng dụng gốc')
+    if schema.get('format') is not None and (not isinstance(schema['format'], str) or schema['format'] not in _FORM_FORMATS):
+        raise ControlError('Định dạng biểu mẫu chưa được hỗ trợ')
+    if 'additionalProperties' in schema and schema['additionalProperties'] is not False:
+        raise ControlError('Biểu mẫu này cần xử lý tại ứng dụng gốc')
+    for key in ('minLength', 'maxLength', 'minItems', 'maxItems'):
+        value = schema.get(key)
+        if value is not None and (type(value) is not int or value < 0):
+            raise ControlError('Giới hạn biểu mẫu không hợp lệ')
+    for key in ('minimum', 'maximum'):
+        value = schema.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or isinstance(value, float) and not math.isfinite(value)):
+            raise ControlError('Giới hạn biểu mẫu không hợp lệ')
+    required = schema.get('required')
+    if required is not None and (not isinstance(required, list) or any(not isinstance(key, str) for key in required)):
+        raise ControlError('Biểu mẫu không được hỗ trợ')
+    if 'properties' in schema:
+        if not isinstance(schema['properties'], dict):
+            raise ControlError('Biểu mẫu không được hỗ trợ')
+        for field in schema['properties'].values():
+            _check_form_schema(field, depth + 1)
+    if 'items' in schema:
+        _check_form_schema(schema['items'], depth + 1)
+    for key in ('oneOf', 'anyOf'):
+        if key in schema:
+            branches = schema[key]
+            if not isinstance(branches, list) or not branches or len(branches) > 100:
+                raise ControlError('Biểu mẫu không được hỗ trợ')
+            for branch in branches:
+                _check_form_schema(branch, depth + 1)
+
+
+def _valid_form_date(value):
+    """RFC3339 full-date: four-digit years, Gregorian day/leap-year bounds."""
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', value):
+        return False
+    year, month, day = map(int, value.split('-'))
+    return 1 <= month <= 12 and 1 <= day <= calendar.monthrange(year, month)[1]
+
+
+def _valid_form_datetime(value):
+    # RFC3339 section5.6 permits lowercase t/z, arbitrary fractional precision,
+    # numeric offsets and unknown-local-offset -00:00. Never rewrite the input.
+    match = re.fullmatch(r'([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})', value)
+    if not match or not _valid_form_date(match[1]):
+        return False
+    hour, minute, second = map(int, match.group(2, 3, 4))
+    if hour > 23 or minute > 59 or second > 60:
+        return False
+    offset = 0
+    if match[5] not in {'Z', 'z'}:
+        zone_hour, zone_minute = map(int, match[5][1:].split(':'))
+        if zone_hour > 23 or zone_minute > 59:
+            return False
+        offset = (zone_hour * 60 + zone_minute) * (-1 if match[5][0] == '-' else 1)
+    if second == 60:
+        # Leap seconds occur at UTC month-end23:59, shifted by local offset
+        # (section5.7). Do not hard-code a stale IERS calendar of leap events.
+        day_shift, utc_minute = divmod(hour * 60 + minute - offset, 1440)
+        year, month, day = map(int, match[1].split('-'))
+        utc_day = day + day_shift
+        month_end = calendar.monthrange(year, month)[1]
+        if utc_minute != 1439 or utc_day not in (0, month_end):
+            return False
+    return True
+
+
+def _valid_form_uri(value):
+    """RFC3986 generic URI syntax, not HTTP-only and not a network lookup."""
+    match = re.fullmatch(r'[A-Za-z][A-Za-z0-9+.-]*:([^?#]*)(?:\?([^#]*))?(?:#([^#]*))?', value)
+    if not match:
+        return False
+    path, query, fragment = match.groups()
+    if any(part is not None and not re.fullmatch('(?:' + _URI_CHARACTER + r'|[:@/?])*', part)
+           for part in (query, fragment)):
+        return False
+    if path.startswith('//'):
+        authority, slash, rest = path[2:].partition('/')
+        path = slash + rest
+        if '@' in authority:
+            userinfo, authority = authority.rsplit('@', 1)
+            if not re.fullmatch('(?:' + _URI_CHARACTER + r'|:)*', userinfo):
+                return False
+        if authority.startswith('['):
+            host, separator, port = authority.partition(']')
+            if not separator or (port and not re.fullmatch(r':[0-9]*', port)):
+                return False
+            host = host[1:]
+            if re.fullmatch(r'[Vv][0-9A-Fa-f]+\.(?:[A-Za-z0-9._~!$&\'()*+,;=:\-])+', host) is None:
+                try:
+                    if '%' in host:
+                        return False
+                    ipaddress.IPv6Address(host)
+                except ValueError:
+                    return False
+        else:
+            host, separator, port = authority.partition(':')
+            if separator and not re.fullmatch(r'[0-9]*', port):
+                return False
+            if not re.fullmatch(_URI_CHARACTER + '*', host):
+                return False
+    return re.fullmatch('(?:' + _URI_CHARACTER + r'|[:@/])*', path) is not None
+
+
+def validate_form_format(format_name, value):
+    """Assert one native MCP string format without normalizing or network access."""
+    if not isinstance(format_name, str) or format_name not in _FORM_FORMATS:
+        raise ControlError('Định dạng biểu mẫu chưa được hỗ trợ')
+    if not isinstance(value, str):
+        raise ControlError('Trường văn bản không hợp lệ')
+    valid = True
+    if format_name == 'date':
+        valid = _valid_form_date(value)
+    elif format_name == 'date-time':
+        valid = _valid_form_datetime(value)
+    elif format_name == 'uri':
+        valid = _valid_form_uri(value)
+    elif format_name == 'email':
+        # RFC5322 addr-spec includes quoted local parts, comments and literals.
+        # Public stdlib parser handles those; RFC6531 Unicode is idn-email,
+        # which the native MCP format enum does not advertise.
+        try:
+            unfolded = re.sub(r'\r\n(?=[ \t])', '', value)
+            valid = value.isascii() and bool(Address(addr_spec=unfolded).domain)
+        except (ValueError, HeaderParseError, IndexError, RecursionError):
+            valid = False
+    if not valid:
+        raise ControlError('Giá trị không đúng định dạng ' + format_name)
+
+
+def validate_form(schema, value, depth=0, *, extended=False):
+    """Validate native MCP form values, including titled and multi-select enums."""
+    if extended:
+        from form_schema import FormSchemaError, validate_extended_form
+        try:
+            validate_extended_form(schema, value, validate_form_format, ControlError)
+            return
+        except FormSchemaError as error:
+            raise ControlError(str(error), 400) from None
     if depth > 8 or not isinstance(schema, dict):
         raise ControlError("Biểu mẫu không được hỗ trợ")
+    if depth == 0:
+        _check_form_schema(schema)
+    def equal(left, right):
+        # JSON booleans must not compare equal to the numbers 0 and 1.
+        if isinstance(left, bool) or isinstance(right, bool):
+            return type(left) is type(right) and left == right
+        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+            return left == right
+        return type(left) is type(right) and left == right
+
+    constrained = False
+    if 'const' in schema:
+        if not equal(value, schema['const']):
+            raise ControlError("Lựa chọn không có trong biểu mẫu")
+        constrained = True
+    for union in ('oneOf', 'anyOf'):
+        if union not in schema:
+            continue
+        branches = schema[union]
+        if not isinstance(branches, list) or not branches or len(branches) > 100:
+            raise ControlError("Biểu mẫu không được hỗ trợ")
+        matches = 0
+        for branch in branches:
+            try:
+                validate_form(branch, value, depth + 1)
+                matches += 1
+            except ControlError:
+                pass
+        if (union == 'oneOf' and matches != 1) or (union == 'anyOf' and matches == 0):
+            raise ControlError("Lựa chọn không có trong biểu mẫu")
+        constrained = True
+    def limit(name, fallback):
+        result = schema.get(name)
+        return fallback if result is None else result
+
     kind = schema.get('type')
     if kind == 'object':
         if not isinstance(value, dict):
             raise ControlError("Đáp án phải là một đối tượng")
         props = schema.get('properties', {})
-        if set(value) - set(props) or any(k not in value for k in schema.get('required', [])):
+        required = schema.get('required') or []
+        if not isinstance(props, dict) or not isinstance(required, list):
+            raise ControlError("Biểu mẫu không được hỗ trợ")
+        if set(value) - set(props) or any(k not in value for k in required):
             raise ControlError("Thiếu hoặc thừa trường trong biểu mẫu")
         for key, val in value.items():
             validate_form(props[key], val, depth + 1)
     elif kind == 'string':
-        if not isinstance(value, str) or len(value) < schema.get('minLength', 0) or len(value) > min(32000, schema.get('maxLength', 32000)):
+        if not isinstance(value, str) or len(value) < limit('minLength', 0) or len(value) > min(32000, limit('maxLength', 32000)):
             raise ControlError("Trường văn bản không hợp lệ")
+        if schema.get('format') is not None:
+            validate_form_format(schema['format'], value)
     elif kind in {'number', 'integer'}:
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or (kind == 'integer' and not isinstance(value, int)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or isinstance(value, float) and not math.isfinite(value) or (kind == 'integer' and not isinstance(value, int)):
             raise ControlError("Trường số không hợp lệ")
-        if value < schema.get('minimum', float('-inf')) or value > schema.get('maximum', float('inf')):
+        if value < limit('minimum', float('-inf')) or value > limit('maximum', float('inf')):
             raise ControlError("Giá trị ngoài giới hạn")
     elif kind == 'boolean':
         if not isinstance(value, bool):
             raise ControlError("Trường lựa chọn không hợp lệ")
     elif kind == 'array':
-        if not isinstance(value, list) or len(value) > 100:
+        if not isinstance(value, list) or len(value) < limit('minItems', 0) or len(value) > min(100, limit('maxItems', 100)):
             raise ControlError("Danh sách không hợp lệ")
         for entry in value:
             validate_form(schema.get('items'), entry, depth + 1)
-    else:
+    elif kind is not None or not constrained:
         raise ControlError("Biểu mẫu này cần xử lý tại ứng dụng gốc")
-    if 'enum' in schema and value not in schema['enum']:
-        raise ControlError("Lựa chọn không có trong biểu mẫu")
+    if 'enum' in schema:
+        if not isinstance(schema['enum'], list) or not any(equal(value, option) for option in schema['enum']):
+            raise ControlError("Lựa chọn không có trong biểu mẫu")
 
 
 class ControlAuth:
     SESSION_VERSION = 1
     SESSION_SECONDS = 7 * 86400
+    PAIRED_SECONDS = 365 * 86400
 
-    def __init__(self, folder, persistent=True):
+    def __init__(self, folder, persistent=True, session_file=None):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.persistent = persistent
-        self.session_file = self.folder / 'control-auth-sessions.json'
+        legacy_file = self.folder / 'control-auth-sessions.json'
+        self.session_file = Path(session_file) if session_file is not None else legacy_file
+        self.session_file.parent.mkdir(parents=True, exist_ok=True)
         self.persistence_error = ''
         self.pair = None
         self.pair_requests = {}
@@ -111,7 +424,14 @@ class ControlAuth:
         self.attempts = deque()
         self.sessions = {}
         if self.persistent:
+            target = self.session_file
+            migrate = not target.exists() and legacy_file.exists() and target != legacy_file
+            if migrate:
+                self.session_file = legacy_file
             self._restore()
+            self.session_file = target
+            if migrate:
+                self._persist()
 
     @staticmethod
     def _key(token):
@@ -136,9 +456,15 @@ class ControlAuth:
                     if (not isinstance(csrf, str) or not 16 <= len(csrf) <= 128
                             or any(char not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_' for char in csrf)
                             or isinstance(expires, bool) or not isinstance(expires, (int, float))
-                            or not math.isfinite(expires) or not now < expires <= now + self.SESSION_SECONDS + 60):
+                            or not math.isfinite(expires) or not now < expires <= now + (self.PAIRED_SECONDS if session.get('paired') is True else self.SESSION_SECONDS) + 60):
                         continue
                     self.sessions[key] = {'csrf': csrf, 'expires': expires}
+                    push = session.get('push')
+                    if self.valid_push_token(push):
+                        self.sessions[key]['push'] = push
+                    if session.get('paired') is True or self.valid_push_token(push):
+                        self.sessions[key]['paired'] = True
+                        self.sessions[key]['notification_preferences'] = self._notification_preferences(session)
                 # Remove expired/malformed records on restore, without extending TTL.
                 if self.sessions != saved['sessions']:
                     self._persist()
@@ -153,7 +479,7 @@ class ControlAuth:
             return
         temporary = None
         try:
-            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.folder,
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.session_file.parent,
                                              prefix='.control-auth-', suffix='.tmp', delete=False) as output:
                 temporary = output.name
                 json.dump({'version': self.SESSION_VERSION, 'sessions': self.sessions}, output,
@@ -250,9 +576,12 @@ class ControlAuth:
             value['state'] = 'approved' if decision == 'approve' else 'rejected'
             return self._pair_view(request_id, value)
 
-    def _new_session(self, now):
+    def _new_session(self, now, *, paired=False):
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
-        self.sessions[self._key(token)] = {'csrf': csrf, 'expires': now + self.SESSION_SECONDS}
+        self.sessions[self._key(token)] = {'csrf': csrf, 'expires': now + (self.PAIRED_SECONDS if paired else self.SESSION_SECONDS)}
+        if paired:
+            self.sessions[self._key(token)]['paired'] = True
+            self.sessions[self._key(token)]['notification_preferences'] = self._notification_preferences({})
         self._prune(now)
         self._persist()
         return token, csrf
@@ -262,7 +591,7 @@ class ControlAuth:
             value = self._find_pair(request_id, nonce)
             if value['state'] != 'approved':
                 raise ControlError('Máy tính chưa cho phép kết nối', 409)
-            credentials = self._new_session(time.time())
+            credentials = self._new_session(time.time(), paired=True)
             del self.pair_requests[request_id]
             return credentials
 
@@ -278,7 +607,7 @@ class ControlAuth:
                 if not isinstance(code, str) or not self.pair or now > self.pair[1] or not secrets.compare_digest(code, self.pair[0]):
                     raise ControlError("Mã ghép nối sai hoặc đã hết hạn", 401)
                 self.pair = None
-            return self._new_session(now)
+            return self._new_session(now, paired=not local)
 
     def check(self, token, csrf=None):
         if not isinstance(token, str) or not token or len(token) > 512:
@@ -291,7 +620,15 @@ class ControlAuth:
                 return None
             if csrf is not None and not secrets.compare_digest(str(csrf), session['csrf']):
                 return None
+            if session.get('paired') and session['expires'] < time.time() + self.PAIRED_SECONDS - 86400:
+                session['expires'] = time.time() + self.PAIRED_SECONDS
+                self._persist()
             return session['csrf']
+
+    def is_paired(self, token):
+        with self.lock:
+            session = self.sessions.get(self._key(token))
+            return bool(session and session['expires'] > time.time() and session.get('paired') is True)
 
     def revoke(self, token=None):
         """Forget one paired device, or all devices when no cookie is supplied."""
@@ -302,6 +639,75 @@ class ControlAuth:
                 self.sessions.pop(self._key(token), None)
             self._prune(time.time())
             self._persist()
+
+    @staticmethod
+    def valid_push_token(value):
+        return (isinstance(value, str) and 20 <= len(value) <= 1024
+                and all(c.isascii() and (c.isalnum() or c in ':_.-') for c in value))
+
+    def set_push_token(self, token, push):
+        with self.lock:
+            session = self.sessions.get(self._key(token))
+            if not session or session['expires'] <= time.time():
+                raise ControlError('Phiên ghép nối đã hết hạn', 401)
+            if push is not None:
+                for other in self.sessions.values():
+                    if other is not session and other.get('push') == push:
+                        other.pop('push', None)
+                session['push'] = push
+            else:
+                session.pop('push', None)
+            self._persist()
+
+    @staticmethod
+    def _notification_preferences(session):
+        saved = session.get('notification_preferences')
+        saved = saved if isinstance(saved, dict) else {}
+        return {kind: saved[kind] if type(saved.get(kind)) is bool else True
+                for kind in ('questions', 'completions')}
+
+    def _notification_session(self, token):
+        """Caller holds self.lock; preferences belong to a paired bearer, not a host."""
+        if not isinstance(token, str) or not token or len(token) > 512:
+            raise ControlError('Phiên ghép nối đã hết hạn', 401)
+        session = self.sessions.get(self._key(token))
+        if not session or session['expires'] <= time.time():
+            raise ControlError('Phiên ghép nối đã hết hạn', 401)
+        if session.get('paired') is not True:
+            raise ControlError('Tùy chọn thông báo này dành cho thiết bị đã ghép nối', 403)
+        return session
+
+    def get_notification_preferences(self, token):
+        with self.lock:
+            return self._notification_preferences(self._notification_session(token))
+
+    def set_notification_preferences(self, token, patch):
+        if (not isinstance(patch, dict) or not patch or set(patch) - {'questions', 'completions'}
+                or any(type(value) is not bool for value in patch.values())):
+            raise ControlError('Tùy chọn thông báo không hợp lệ', 400)
+        with self.lock:
+            session = self._notification_session(token)
+            previous = copy.deepcopy(session.get('notification_preferences'))
+            existed = 'notification_preferences' in session
+            preferences = self._notification_preferences(session) | patch
+            session['notification_preferences'] = preferences
+            self._persist()
+            if self.persistent and self.persistence_error:
+                if existed:
+                    session['notification_preferences'] = previous
+                else:
+                    session.pop('notification_preferences', None)
+                raise ControlError('Không lưu được tùy chọn thông báo', 500)
+            return dict(preferences)
+
+    def push_tokens(self, kind=None):
+        if kind not in (None, 'questions', 'completions'):
+            raise ControlError('Loại thông báo không hợp lệ', 400)
+        with self.lock:
+            now = time.time()
+            return tuple({row['push'] for row in self.sessions.values()
+                          if row['expires'] > now and 'push' in row
+                          and (kind is None or self._notification_preferences(row)[kind])})[:16]
 
 
 class AppServer:
@@ -436,7 +842,7 @@ class Controller:
             self.connection.close()
         connection = AppServer(self.command, self._event, self.root)
         try:
-            connection.rpc('initialize', {'clientInfo': {'name': 'codex_pool_monitor', 'title': 'Codex Cockpit', 'version': '0.1.5'},
+            connection.rpc('initialize', {'clientInfo': {'name': 'codex_pool_monitor', 'title': 'Cockdex', 'version': '0.1.5'},
                                           'capabilities': {'experimentalApi': True}})
             connection.send({'jsonrpc': '2.0', 'method': 'initialized', 'params': {}})
         except Exception:
@@ -446,13 +852,25 @@ class Controller:
         self.error = ''
         return connection
 
-    def _message(self, thread, key, role, value, append=False):
+    def _message(self, thread, key, role, value, append=False, images=None):
         messages = thread['messages']
         item = next((m for m in reversed(messages) if m['id'] == key), None)
         if item is None:
             item = {'id': key, 'role': role, 'text': ''}
             messages.append(item)
         item['text'] = (item['text'] + value if append else value)[-100000:]
+        if images is not None:
+            item['images'] = images
+            item['image_count'] = len(images)
+            # Bound cached preview bytes; the authoritative images remain in
+            # native history and do not need to fill every state projection.
+            budget = 8 * 1024 * 1024
+            for message in reversed(messages):
+                size = sum(len(image) for image in message.get('images', []))
+                if size > budget:
+                    message.pop('images', None)
+                else:
+                    budget -= size
         if len(messages) > 300:
             del messages[:-300]
 
@@ -468,7 +886,7 @@ class Controller:
 
     def _event(self, connection, event):
         method, params = event.get('method'), event.get('params') or {}
-        notify = release = None
+        notify = release = completion = None
         with self.lock:
             # A late callback on an old transport cannot change a replacement's
             # requests, turn ownership, or cache revision.
@@ -491,7 +909,7 @@ class Controller:
                     thread.pop('runtime_notice', None)
                 for key in list(self.pending):
                     self._resolve(key)
-                self.error = 'Kết nối điều khiển đã đóng. Lịch sử Cockpit vẫn hoạt động.'
+                self.error = 'Kết nối điều khiển đã đóng. Lịch sử Cockdex vẫn hoạt động.'
                 return
             thread_id = params.get('threadId')
             thread = self.threads.get(thread_id)
@@ -511,7 +929,7 @@ class Controller:
                 if item and item.get('item'):
                     request['item'] = item['item']
                 self.pending[key] = request
-                notify = (key, thread_id, thread['title'])
+                notify = (key, thread_id, thread['title'], copy.deepcopy({k: v for k, v in request.items() if k != 'connection'}))
             elif method == 'serverRequest/resolved':
                 for key, request in list(self.pending.items()):
                     if request['connection'] is connection and request['rpc_id'] == params.get('requestId') and request['thread_id'] == thread_id:
@@ -538,6 +956,10 @@ class Controller:
                         if not any(item.get('role') == 'error' and item.get('text') == message for item in thread['messages'][-4:]):
                             self._message(thread, 'error-' + str(time.time_ns()), 'error', message)
                     if method == 'turn/completed':
+                        if params.get('turn', {}).get('status') == 'completed':
+                            key = 'task-complete-' + hashlib.sha256((thread_id + ':' + str(completed)).encode()).hexdigest()[:40]
+                            final = next((m['text'] for m in reversed(thread['messages']) if m['role'] == 'assistant'), '')
+                            completion = (key, thread_id, thread['title'], final)
                         revision = self._activity_revisions.get(thread_id, 0) + 1
                         self._activity_revisions[thread_id] = revision
                         release = (connection, thread_id, revision)
@@ -559,13 +981,15 @@ class Controller:
                         self._message(thread, key, 'assistant', item.get('text', ''))
                     elif kind == 'userMessage':
                         value = '\n'.join(c.get('text', '') for c in item.get('content', []) if c.get('type') == 'text')
+                        images = [c['url'] for c in item.get('content', []) if c.get('type') == 'image'
+                                  and isinstance(c.get('url'), str) and c['url'].startswith('data:image/')][:MAX_INPUT_IMAGES]
                         # Item events can arrive before the turn/start RPC result
                         # and can be interleaved with tool events.
                         provisional = next((m for m in reversed(thread['messages'])
                                             if m.get('provisional') and m['text'] == value), None)
                         if provisional:
                             thread['messages'].remove(provisional)
-                        self._message(thread, key, 'user', value)
+                        self._message(thread, key, 'user', value, images=images)
                     elif kind in {'commandExecution', 'fileChange', 'mcpToolCall'}:
                         self._message(thread, key, 'tool', item.get('command') or item.get('tool') or 'Thay đổi tệp')
                         next(m for m in thread['messages'] if m['id'] == key)['item'] = copy.deepcopy(item)
@@ -579,6 +1003,8 @@ class Controller:
                             self._message(thread, 'error-' + str(time.time_ns()), 'error', message)
         if notify and self.notifier:
             self.notifier.show(*notify)
+        if completion and self.notifier and hasattr(self.notifier, 'show_completed'):
+            self.notifier.show_completed(*completion)
         if release:
             # RPCs must never block the transport reader that delivers replies.
             threading.Thread(target=self._release_idle, args=release, daemon=True,
@@ -723,7 +1149,7 @@ class Controller:
         with self.lock:
             thread = self.threads.get(thread_id)
             if not thread:
-                raise ControlError('Phiên này chỉ xem; Cockpit không sở hữu kết nối điều khiển', 409)
+                raise ControlError('Phiên này chỉ xem; Cockdex không sở hữu kết nối điều khiển', 409)
             disconnected = thread['status'] == 'disconnected'
         connection = self._connect()
         if disconnected or thread_id in self._released:
@@ -742,7 +1168,15 @@ class Controller:
                 self._hydrate(thread, result.get('thread', {}))
                 self.version += 1
         if action == 'send':
-            value = text(body.get('text'))
+            images = _input_images(body.get('images'))
+            raw_text = body.get('text')
+            if images:
+                if raw_text is None or raw_text == '':
+                    value = ''
+                else:
+                    value = text(raw_text)
+            else:
+                value = text(raw_text)
             with self.lock:
                 self._activity_revisions[thread_id] = self._activity_revisions.get(thread_id, 0) + 1
                 running, turn_id = thread['status'] == 'running', thread['turn_id']
@@ -750,12 +1184,18 @@ class Controller:
                     raise ControlError('Hãy trả lời yêu cầu đang chờ trước khi gửi tin mới', 409)
                 if running and not turn_id:
                     raise ControlError('Chưa nhận được mã lượt đang chạy', 409)
-                thread['messages'].append({'id': body['operation_id'], 'role': 'user', 'text': value, 'provisional': True})
+                thread['messages'].append({'id': body['operation_id'], 'role': 'user', 'text': value,
+                                           'images': images, 'provisional': True})
                 if thread['title'] == 'Chat mới' and not any(m['role'] == 'user' for m in thread['messages'][:-1]):
-                    thread['title'] = value.strip().splitlines()[0][:80]
+                    thread['title'] = value.strip().splitlines()[0][:80] if value.strip() else 'Ảnh đính kèm'
                     self._save()
                 self.version += 1
-            payload = {'threadId': thread_id, 'input': [{'type': 'text', 'text': value}],
+            payload_input = ([{'type': 'text', 'text': value}] if value else []) + [
+                {'type': 'image', 'url': image} for image in images
+            ]
+            if not payload_input:
+                raise ControlError('Tin nhắn phải có nội dung hoặc ảnh đính kèm')
+            payload = {'threadId': thread_id, 'input': payload_input,
                        'clientUserMessageId': body['operation_id']}
             try:
                 if running:
@@ -793,7 +1233,9 @@ class Controller:
                     self._message(thread, item.get('id', ''), 'assistant', item.get('text', ''))
                 elif kind == 'userMessage':
                     value = '\n'.join(c.get('text', '') for c in item.get('content', []) if c.get('type') == 'text')
-                    self._message(thread, item.get('id', ''), 'user', value)
+                    images = [c['url'] for c in item.get('content', []) if c.get('type') == 'image'
+                              and isinstance(c.get('url'), str) and c['url'].startswith('data:image/')][:MAX_INPUT_IMAGES]
+                    self._message(thread, item.get('id', ''), 'user', value, images=images)
 
     def respond(self, body):
         with self.lock:
@@ -812,40 +1254,33 @@ class Controller:
             if method == 'item/tool/requestUserInput':
                 answers = answer.get('answers')
                 questions = params.get('questions', [])
-                if not isinstance(answers, dict) or set(answers) != {q['id'] for q in questions}:
+                if set(answer) != {'answers'} or not isinstance(answers, dict) or (answers and set(answers) != {q['id'] for q in questions}):
                     raise ControlError('Cần trả lời đúng từng mã câu hỏi')
-                for question in questions:
-                    values = answers[question['id']]
+                for values in answers.values():
                     if not isinstance(values, dict) or set(values) != {'answers'} or not isinstance(values['answers'], list) or len(values['answers']) != 1:
                         raise ControlError('Đáp án câu hỏi không hợp lệ')
                     text(values['answers'][0], 16000)
                 response = {'answers': answers}
             elif method in {'item/commandExecution/requestApproval', 'item/fileChange/requestApproval'}:
                 decision = answer.get('decision')
-                if decision not in {'accept', 'decline', 'cancel'}:
-                    raise ControlError('Chỉ hỗ trợ chấp thuận lần này, từ chối hoặc huỷ')
-                if decision == 'accept' and method == 'item/fileChange/requestApproval' and not request.get('item', {}).get('changes'):
+                validate_approval_decision(params, decision, method == 'item/fileChange/requestApproval')
+                if decision in ('accept', 'acceptForSession') and method == 'item/fileChange/requestApproval' and not request.get('item', {}).get('changes'):
                     raise ControlError('Chưa có chi tiết thay đổi tệp để duyệt', 409)
                 response = {'decision': decision}
             elif method == 'item/permissions/requestApproval':
-                requested = params['permissions']
-                permissions = answer.get('permissions')
-                if not isinstance(permissions, dict) or set(permissions) - {'network', 'fileSystem'}:
-                    raise ControlError('Quyền không hợp lệ')
-                for key, value in permissions.items():
-                    if key not in requested or value != requested[key]:
-                        raise ControlError('Không được cấp quyền ngoài yêu cầu')
-                if answer.get('scope', 'turn') not in {'turn', 'session'}:
-                    raise ControlError('Phạm vi quyền không hợp lệ')
-                response = {'permissions': permissions, 'scope': answer.get('scope', 'turn')}
+                response = validate_permission_response(params, answer)
             elif method == 'mcpServer/elicitation/request':
                 action = answer.get('action')
                 if action not in {'accept', 'decline', 'cancel'}:
                     raise ControlError('Lựa chọn không hợp lệ')
                 response = {'action': action}
                 if action == 'accept' and params.get('mode') != 'url':
-                    validate_form(params.get('requestedSchema'), answer.get('content'))
+                    validate_form(params.get('requestedSchema'), answer.get('content'),
+                                  extended=params.get('mode') in {'openai/form', 'openaiForm'})
                     response['content'] = answer['content']
+                metadata = elicitation_metadata(params, answer)
+                if metadata is not None:
+                    response['_meta'] = metadata
             else:
                 raise ControlError('Loại yêu cầu chưa được hỗ trợ')
             request['state'] = 'sending'

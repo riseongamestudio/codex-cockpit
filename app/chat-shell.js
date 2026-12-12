@@ -6,15 +6,16 @@
  const rows=new Map(),headings=new Map(),firstSeen=new Map();
  const numberFormat=new Intl.NumberFormat('vi-VN',{maximumFractionDigits:1});
  const mobileQuery=matchMedia('(max-width:760px)');
- let data=null,control={threads:[],pending:[]},selection='',mounted='',sidebarRestore=null;
+ let data=null,control={threads:[],pending:[]},selection='',mounted='',sidebarRestore=null,selectedSession=null;
  let known=[],pendingIds=new Set(),emptyNode=null,viewportHeight=0,fullViewportHeight=window.innerHeight;
+ let navigation=null;
  const mobile=()=>mobileQuery.matches;
  const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
  const setAttribute=(node,name,value)=>{if(node.getAttribute(name)!==value)node.setAttribute(name,value);};
  const setHidden=(node,value)=>{if(node.hidden!==value)node.hidden=value;};
  const setClass=(node,value)=>{if(node.className!==value)node.className=value;};
  function initializeBrand(){
-  const name='Codex Cockpit';
+  const name='Cockdex';
   const brand=document.querySelector('.sidebar-brand strong'),welcome=document.querySelector('.shell-welcome h2');
   if(brand)setText(brand,name);if(welcome)setText(welcome,name);
   setText(by('shell-chat-title'),name);
@@ -27,6 +28,7 @@
  function sidebar(open,focus=true){
   if(mobile()){
    const changed=drawerOpen()!==open;
+   if(changed&&navigation&&!navigation.replaying){if(open){if(!navigation.openLayer('drawer'))return;}else navigation.closeLayer('drawer');}
    app.classList.toggle('sidebar-open',open);
    rail.inert=!open;content.inert=open;
    setAttribute(by('sidebar-open'),'aria-expanded',String(open));
@@ -41,8 +43,9 @@
   }
  }
  function closeMobileDrawer(){if(mobile()&&drawerOpen())sidebar(false);}
- const appVersion=(navigator.userAgent.match(/CodexCockpitAndroid\/([\w.-]+)/)||[])[1]||'0.1.5';
- let updatesStarted=false,updatesBusy=false,updatesTimer,updatesState=null,updatesReturn=null;
+ const nativeAndroidVersion=(navigator.userAgent.match(/(?:Cockdex|CodexCockpit)Android\/(\d+\.\d+\.\d+)(?=\s|$)/)||[])[1]||'';
+ const appVersion=nativeAndroidVersion||'0.1.12';
+ let updatesStarted=false,updatesBusy=false,updatesTimer,updatesState=null,updatesReturn=null,localAndroidUpdate=null,updateOrigins=[],reachableUpdateOrigins=new Set();
  const updatesButton=document.createElement('button');updatesButton.type='button';updatesButton.id='shell-settings';updatesButton.className='shell-icon shell-settings';
  updatesButton.title='Cài đặt';updatesButton.setAttribute('aria-label','Cài đặt');
  updatesButton.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.7 3.5h4.6l.5 2.2 1.5.9 2.2-.7 2.3 4-1.7 1.5v1.8l1.7 1.5-2.3 4-2.2-.7-1.5.9-.5 2.2H9.7l-.5-2.2-1.5-.9-2.2.7-2.3-4 1.7-1.5v-1.8L3.2 9.9l2.3-4 2.2.7 1.5-.9.5-2.2Z"/><circle cx="12" cy="12" r="3.25"/></svg>';
@@ -52,31 +55,156 @@
  const updatesTitle=document.createElement('h2');updatesTitle.id='shell-settings-title';updatesTitle.textContent='Cài đặt';
  const updatesClose=document.createElement('button');updatesClose.type='button';updatesClose.className='shell-icon';updatesClose.textContent='×';updatesClose.setAttribute('aria-label','Đóng cài đặt');
  updatesHead.append(updatesTitle,updatesClose);
- const updatesProduct=document.createElement('p');updatesProduct.className='settings-product';updatesProduct.textContent='Codex Cockpit';
+ const updatesProduct=document.createElement('p');updatesProduct.className='settings-product';updatesProduct.textContent='Cockdex';
  const updatesVersion=document.createElement('p');updatesVersion.className='settings-version';
  const updatesStatus=document.createElement('p');updatesStatus.className='settings-status';updatesStatus.setAttribute('role','status');
  const updatesActions=document.createElement('div');updatesActions.className='settings-update-actions';
  const updatesCheck=document.createElement('button');updatesCheck.type='button';updatesCheck.className='settings-check';updatesCheck.textContent='Kiểm tra cập nhật';
  const updatesDownload=document.createElement('a');updatesDownload.className='settings-download';updatesDownload.target='_blank';updatesDownload.rel='noopener noreferrer';updatesDownload.hidden=true;
+ if(nativeAndroidVersion)updatesDownload.removeAttribute('target');
  updatesActions.append(updatesCheck,updatesDownload);
  const updatesNote=document.createElement('p');updatesNote.className='settings-note';updatesNote.textContent='Khi có bản mới, tải bộ cài rồi cập nhật thủ công.';
- updatesDialog.append(updatesHead,updatesProduct,updatesVersion,updatesStatus,updatesActions,updatesNote);document.body.append(updatesDialog);
+ const manualUpdate=document.createElement('label');manualUpdate.className='settings-manual-update';manualUpdate.hidden=true;manualUpdate.textContent='URL tải từ PC đã ghép — sao chép vào trình duyệt ngoài:';
+ const manualUpdateURL=document.createElement('input');manualUpdateURL.type='text';manualUpdateURL.readOnly=true;manualUpdateURL.setAttribute('aria-label','URL tải APK từ PC');manualUpdateURL.onclick=()=>manualUpdateURL.select();
+ const manualCopy=document.createElement('button');manualCopy.type='button';manualCopy.textContent='Sao chép URL';manualCopy.onclick=async()=>{manualUpdateURL.select();try{if(!navigator.clipboard?.writeText)throw new Error();await navigator.clipboard.writeText(manualUpdateURL.value);manualCopy.textContent='Đã sao chép';}catch{manualCopy.textContent='Chọn URL rồi sao chép';}};manualUpdate.append(manualUpdateURL,manualCopy);
+ updatesDialog.append(updatesHead,updatesProduct,updatesVersion,updatesStatus,updatesActions,updatesNote,manualUpdate);document.body.append(updatesDialog);
  const androidPlatform=/Android/i.test(navigator.userAgent);
+ const pairingButton=by('shell-phone'),pairingCount=document.createElement('span');
+ const pairingLabel=document.createElement('span');pairingLabel.textContent='Ghép điện thoại';
+ pairingCount.className='shell-pair-count';pairingCount.hidden=true;pairingCount.setAttribute('aria-hidden','true');
+ pairingButton.replaceChildren(pairingLabel,pairingCount);
+ const infoDialog=document.createElement('dialog');infoDialog.className='shell-settings-dialog shell-info-dialog';
+ const infoTitle=document.createElement('h2');infoTitle.textContent='Thông tin hội thoại';infoTitle.id='shell-info-title';
+ infoDialog.setAttribute('aria-labelledby',infoTitle.id);
+ const infoHeader=document.createElement('div');infoHeader.className='settings-heading';
+ const infoClose=document.createElement('button');infoClose.type='button';infoClose.className='shell-icon';infoClose.textContent='×';infoClose.setAttribute('aria-label','Đóng thông tin');infoClose.onclick=()=>{if(infoDialog.close)infoDialog.close();else infoDialog.removeAttribute('open');navigation?.closeLayer('info');};
+ infoHeader.append(infoTitle,infoClose);
+ const infoBody=document.createElement('dl');infoDialog.append(infoHeader,infoBody);document.body.append(infoDialog);
+ const agentMetadata=new Map(),agentCache=new Map(),agentRows=new Map();
+ let agentThread='',agentState=null,agentBusy=false,agentError='',agentTimer,agentAbort,agentGeneration=0;
+ const agentButton=document.createElement('button');agentButton.type='button';agentButton.id='shell-agents';agentButton.className='shell-agents';agentButton.hidden=true;agentButton.textContent='Agent';agentButton.setAttribute('aria-haspopup','dialog');agentButton.setAttribute('aria-controls','shell-agents-dialog');agentButton.setAttribute('aria-expanded','false');
+ by('shell-chat-info').before(agentButton);
+ const agentDialog=document.createElement('dialog');agentDialog.id='shell-agents-dialog';agentDialog.className='shell-settings-dialog shell-agents-dialog';agentDialog.setAttribute('aria-labelledby','shell-agents-title');
+ const agentHead=document.createElement('div');agentHead.className='settings-heading';
+ const agentTitle=document.createElement('h2');agentTitle.id='shell-agents-title';agentTitle.textContent='Agent';
+ const agentClose=document.createElement('button');agentClose.type='button';agentClose.className='shell-icon';agentClose.textContent='×';agentClose.setAttribute('aria-label','Đóng danh sách agent');agentHead.append(agentTitle,agentClose);
+ const agentStatus=document.createElement('p');agentStatus.className='settings-note';agentStatus.setAttribute('role','status');
+ const agentList=document.createElement('div');agentList.className='shell-agent-list';
+ const agentRetry=document.createElement('button');agentRetry.type='button';agentRetry.className='settings-check';agentRetry.textContent='Thử lại';agentRetry.hidden=true;
+ agentDialog.append(agentHead,agentStatus,agentList,agentRetry);document.body.append(agentDialog);
+ const agentContext=document.createElement('div');agentContext.className='shell-agent-context';agentContext.hidden=true;
+ const agentParent=document.createElement('button');agentParent.type='button';agentParent.textContent='← Phiên cha';
+ const agentContextText=document.createElement('span');agentContext.append(agentParent,agentContextText);document.querySelector('.app-header').after(agentContext);
+ const validAgentId=value=>typeof value==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+ const agentLabels={running:'Đang chạy',idle:'Chờ tin nhắn',loading:'Đang tải',disconnected:'Mất kết nối',waiting:'Cần xử lý',done:'Hoàn thành',completed:'Hoàn thành',stopped:'Đã dừng',errored:'Lỗi',error:'Lỗi',closed:'Đã đóng',shutdown:'Đã đóng',archived:'Đã lưu trữ',unknown:'Chưa rõ trạng thái',pending_init:'Đang khởi tạo',not_found:'Không tìm thấy'};
+ function agentLabel(row){return String(row.name||row.title||row.agent_path||'Agent').slice(0,400);}
+ function rememberAgent(row){agentMetadata.set(row.id,{...agentMetadata.get(row.id),...row,title:agentLabel(row)});while(agentMetadata.size>256)agentMetadata.delete(agentMetadata.keys().next().value);}
+ function currentSession(){const metadata=agentMetadata.get(selection);return known.find(row=>row.id===selection)||(metadata?{...selectedSession,...metadata}:selectedSession);}
+ function renderAgents(){
+  const visible=(activePage==='tasks'||overviewIsSplit())&&validAgentId(selection);
+  setHidden(agentButton,!visible);setText(agentButton,'Agent'+(agentState?' '+agentState.agents.length:agentBusy?'…':''));setAttribute(agentButton,'aria-label','Agent'+(agentState?' · '+agentState.agents.length+' phiên phụ':''));setAttribute(agentButton,'aria-expanded',String(agentDialog.open));
+  const child=agentMetadata.get(selection),parent=agentState?.parent||(child?.parent_id?{id:child.parent_id,title:agentMetadata.get(child.parent_id)?.title}:null);
+  setHidden(agentContext,!visible||!validAgentId(parent?.id));agentParent.onclick=()=>{if(validAgentId(parent?.id))choose(parent.id);};setAttribute(agentParent,'title',parent?.title||'Về phiên cha');
+  setText(agentContextText,child?agentLabel(child)+' · '+(agentLabels[child.status]||agentLabels.unknown):'Phiên agent');
+  setText(agentStatus,agentError?'Chưa tải được danh sách agent. '+agentError:agentBusy&&!agentState?'Đang tải agent…':agentState?.agents.length?(agentState.truncated?'Đang hiển thị một phần danh sách agent.':'Chọn agent để mở hội thoại.'):agentState?'Chưa có agent trong phiên này.':'Đang tải agent…');
+  setHidden(agentRetry,!agentError);setAttribute(agentList,'aria-busy',String(agentBusy));
+  const wanted=new Set();for(const row of agentState?.agents||[]){
+   wanted.add(row.id);let item=agentRows.get(row.id);
+   if(!item){item=document.createElement('button');item.type='button';item.className='shell-agent-row';item.dataset.agent=row.id;const name=document.createElement('strong'),status=document.createElement('span'),path=document.createElement('small');item.append(name,status,path);agentRows.set(row.id,item);agentList.append(item);}
+   item.onclick=()=>{rememberAgent(row);choose(row.id);if(agentDialog.open)closeAgents();};
+   setText(item.children[0],agentLabel(row));setText(item.children[1],agentLabels[row.status]||agentLabels.unknown);setText(item.children[2],[row.agent_path,row.role].filter(Boolean).join(' · '));setHidden(item.children[2],!row.agent_path&&!row.role);setAttribute(item,'title',row.title||agentLabel(row));const depth=String(Math.max(0,Math.min(7,(Number(row.depth)||1)-1)));if(item.style.getPropertyValue('--agent-depth')!==depth)item.style.setProperty('--agent-depth',depth);
+  }
+  for(const[id,item]of agentRows)if(!wanted.has(id)){item.remove();agentRows.delete(id);}
+ }
+ function syncAgents(){
+  const id=(activePage==='tasks'||overviewIsSplit())&&validAgentId(selection)?selection:'';
+  if(id===agentThread)return;
+  clearTimeout(agentTimer);agentAbort?.abort();agentGeneration++;agentThread=id;agentBusy=false;agentError='';agentState=agentCache.get(id)||null;renderAgents();
+  if(id&&!document.hidden)loadAgents();
+ }
+ async function loadAgents(){
+  if(!agentThread||agentBusy||document.hidden)return;
+  clearTimeout(agentTimer);const id=agentThread,generation=agentGeneration,abort=new AbortController();agentAbort=abort;agentBusy=true;agentError='';renderAgents();const timeout=setTimeout(()=>abort.abort(),4500);
+  try{
+   const response=await fetch('/api/control/agents?thread_id='+encodeURIComponent(id),{credentials:'same-origin',cache:'no-store',signal:abort.signal});
+   if(!response.ok)throw new Error(response.status===401?'Cần kết nối thiết bị.':'Máy tính chưa trả lời.');
+   const state=await response.json();if(state.thread_id!==id||!Array.isArray(state.agents))throw new Error('Dữ liệu agent chưa hợp lệ.');
+   if(generation!==agentGeneration||id!==agentThread)return;
+   const rows=state.agents.filter(row=>row&&validAgentId(row.id)&&validAgentId(row.parent_id)&&row.id!==id).slice(0,256);
+   agentState={thread_id:id,agents:rows,parent:validAgentId(state.parent?.id)?state.parent:null,truncated:state.truncated===true||state.agents.length>256};
+   for(const row of rows)rememberAgent(row);if(agentState.parent)rememberAgent({...agentState.parent,name:agentState.parent.title});
+   agentCache.set(id,agentState);while(agentCache.size>24)agentCache.delete(agentCache.keys().next().value);
+  }catch(error){if(generation===agentGeneration&&id===agentThread)agentError=error.name==='AbortError'?'Phản hồi quá lâu.':error.message;}
+  finally{clearTimeout(timeout);if(generation===agentGeneration&&id===agentThread){agentBusy=false;agentAbort=null;renderAgents();if(!document.hidden)agentTimer=setTimeout(loadAgents,5000);}}
+ }
+ agentButton.onclick=()=>{if(navigation?.defer(()=>agentButton.click()))return;if(navigation&&!navigation.openLayer('agents'))return;if(agentDialog.showModal)agentDialog.showModal();else agentDialog.setAttribute('open','');renderAgents();if(!agentBusy)loadAgents();agentClose.focus({preventScroll:true});};
+ function closeAgents(){if(agentDialog.close)agentDialog.close();else agentDialog.removeAttribute('open');navigation?.closeLayer('agents');setAttribute(agentButton,'aria-expanded','false');agentButton.focus({preventScroll:true});}
+ agentClose.onclick=closeAgents;agentRetry.onclick=loadAgents;agentDialog.addEventListener('cancel',event=>{event.preventDefault();closeAgents();});agentDialog.addEventListener('close',()=>{navigation?.closeLayer('agents');setAttribute(agentButton,'aria-expanded','false');});agentDialog.addEventListener('click',event=>{if(event.target===agentDialog)closeAgents();});
+ document.addEventListener('visibilitychange',()=>{clearTimeout(agentTimer);if(!document.hidden)loadAgents();});
+ const unpair=document.createElement('button');unpair.type='button';unpair.className='settings-check';unpair.textContent='Hủy ghép nối với PC';unpair.hidden=true;
+ const unpairStatus=document.createElement('p');unpairStatus.className='settings-note';unpairStatus.setAttribute('role','status');
+ if(androidPlatform)updatesDialog.append(unpair,unpairStatus);
+ unpair.onclick=async()=>{
+  unpair.disabled=true;
+  try{await window.monitorControl.unpair();location.reload();}
+  catch(error){setText(unpairStatus,error.message||'Chưa hủy được ghép nối.');unpair.disabled=false;}
+ };
+ const nativeNotifications=navigator.userAgent.match(/\b(Cockdex|CodexCockpit)Notifications\/1\b/);
+ const notificationSection=document.createElement('section');notificationSection.className='settings-pet settings-notifications';
+ const notificationTitle=document.createElement('h3');notificationTitle.id='settings-notifications-title';notificationTitle.textContent='Thông báo';
+ notificationSection.setAttribute('role','group');notificationSection.setAttribute('aria-labelledby',notificationTitle.id);
+ const notificationStatus=document.createElement('p');notificationStatus.id='settings-notifications-status';notificationStatus.className='settings-note';notificationStatus.setAttribute('role','status');
+ const notificationToggles=new Map();
+ notificationSection.append(notificationTitle);
+ for(const [key,text]of [['questions','Câu hỏi và yêu cầu duyệt'],['completions','Hoàn thành tác vụ']]){
+  const label=document.createElement('label');label.className='settings-pet-toggle';
+  const caption=document.createElement('span');caption.textContent=text;
+  const toggle=document.createElement('input');toggle.type='checkbox';toggle.id='settings-notifications-'+key;toggle.disabled=true;
+  toggle.setAttribute('role','switch');toggle.setAttribute('aria-describedby',notificationStatus.id);toggle.setAttribute('aria-checked','false');
+  toggle.onchange=()=>{toggle.setAttribute('aria-checked',String(toggle.checked));loadNotifications({[key]:toggle.checked});};
+  label.append(caption,toggle);notificationSection.append(label);notificationToggles.set(key,toggle);
+ }
+ notificationSection.append(notificationStatus);updatesDialog.append(notificationSection);
+ let notificationsBusy=false,notificationState=null;
+ async function loadNotifications(patch){
+  if(notificationsBusy)return;
+  notificationsBusy=true;notificationSection.setAttribute('aria-busy','true');
+  for(const toggle of notificationToggles.values())toggle.disabled=true;
+  setText(notificationStatus,patch?'Đang lưu…':'Đang tải…');
+  try{
+   const state=await window.monitorControl.notificationSettings(patch);
+   if(state.error)throw new Error(state.error);
+   if(typeof state.questions!=='boolean'||typeof state.completions!=='boolean')throw new Error('Chưa đọc được cài đặt thông báo.');
+   notificationState={questions:state.questions,completions:state.completions};
+   setText(notificationStatus,patch?'Đã lưu.':'');
+  }catch(error){setText(notificationStatus,error.message||'Chưa cập nhật được cài đặt thông báo.');}
+  finally{
+   notificationsBusy=false;notificationSection.setAttribute('aria-busy','false');
+   for(const [key,toggle]of notificationToggles){toggle.checked=notificationState?.[key]??false;toggle.disabled=!notificationState;toggle.setAttribute('aria-checked',String(toggle.checked));}
+  }
+ }
+ if(nativeNotifications){
+  const link=document.createElement('a');link.className='settings-download';
+  link.href=nativeNotifications[1].toLowerCase()+'://settings/notifications';link.textContent='Quyền thông báo của hệ thống';
+  notificationSection.append(link);
+ }
  const desktopSection=document.createElement('section');desktopSection.className='settings-pet';desktopSection.hidden=androidPlatform;
  const desktopTitle=document.createElement('h3');desktopTitle.textContent='Ứng dụng';
  const startupLabel=document.createElement('label');startupLabel.className='settings-pet-toggle';
  const startupText=document.createElement('span');startupText.textContent='Khởi động cùng Windows';
  const startupToggle=document.createElement('input');startupToggle.type='checkbox';startupToggle.id='settings-startup';startupLabel.append(startupText,startupToggle);
  const startupStatus=document.createElement('p');startupStatus.className='settings-note';startupStatus.setAttribute('role','status');
- desktopSection.append(desktopTitle,startupLabel,startupStatus);updatesDialog.append(desktopSection);
+ const startupModeLabel=document.createElement('label'),startupMode=document.createElement('select');startupMode.id='settings-startup-mode';startupModeLabel.append(document.createTextNode('Khi khởi động'));for(const[value,text]of [['tray','Chỉ ở tray'],['window','Mở cửa sổ']]){const option=document.createElement('option');option.value=value;option.textContent=text;startupMode.append(option);}startupModeLabel.append(startupMode);
+ desktopSection.append(desktopTitle,startupLabel,startupModeLabel,startupStatus);updatesDialog.append(desktopSection);
  let desktopBusy=false,desktopSupported=true;
  async function loadDesktop(patch){
-  if(androidPlatform||desktopBusy)return;desktopBusy=true;startupToggle.disabled=true;
-  try{const state=await window.monitorControl.desktopSettings(patch);startupToggle.checked=!!state.enabled;desktopSupported=state.supported!==false;setText(startupStatus,state.error||'Đóng cửa sổ để ẩn xuống tray. Chọn Thoát trong menu tray để dừng ứng dụng.');}
+  if(androidPlatform||desktopBusy)return;desktopBusy=true;startupToggle.disabled=startupMode.disabled=true;
+  try{const state=await window.monitorControl.desktopSettings(patch);startupToggle.checked=!!state.enabled;startupMode.value=state.show_window?'window':'tray';desktopSupported=state.supported!==false;setText(startupStatus,state.error||'Đóng cửa sổ để ẩn xuống tray. Chọn Thoát trong menu tray để dừng ứng dụng.');}
   catch(error){setText(startupStatus,error.message||'Chưa đọc được cài đặt ứng dụng.');}
-  finally{desktopBusy=false;startupToggle.disabled=!desktopSupported;}
+  finally{desktopBusy=false;startupToggle.disabled=!desktopSupported;startupMode.disabled=!desktopSupported||!startupToggle.checked;}
  }
  startupToggle.onchange=()=>loadDesktop({startup:startupToggle.checked});
+ startupMode.onchange=()=>loadDesktop({show_window:startupMode.value==='window'});
  const petSection=document.createElement('section');petSection.className='settings-pet';petSection.hidden=androidPlatform;
  const petTitle=document.createElement('h3');petTitle.textContent='Pet trên máy tính';
  const petEnableLabel=document.createElement('label');petEnableLabel.className='settings-pet-toggle';
@@ -120,22 +248,60 @@
  }
  petChoice.onkeydown=event=>{const cards=[...petCards.values()],index=cards.indexOf(document.activeElement);if(index<0||petBusy)return;const columns=getComputedStyle(petChoice).gridTemplateColumns.split(' ').filter(Boolean).length||4;let next=index;if(event.key==='ArrowRight')next++;else if(event.key==='ArrowLeft')next--;else if(event.key==='ArrowDown')next+=columns;else if(event.key==='ArrowUp')next-=columns;else if(event.key==='Home')next=0;else if(event.key==='End')next=cards.length-1;else return;event.preventDefault();cards[Math.max(0,Math.min(cards.length-1,next))]?.focus();};
  petEnable.onchange=()=>loadPet({enabled:petEnable.checked});petMotion.onchange=()=>loadPet({reduced_motion:petMotion.value});petSize.onchange=()=>loadPet({logical_size:Number(petSize.value)});petShow.onclick=()=>loadPet({show:true});
- function safeReleaseLink(value){try{const url=new URL(value);return url.protocol==='https:'&&url.hostname==='github.com'&&!url.username&&!url.password&&url.pathname.startsWith('/riseongamestudio/codex-cockpit/releases/')?url.href:'';}catch{return '';}}
+ function safeReleaseLink(value){try{const url=new URL(value);return url.protocol==='https:'&&url.hostname==='github.com'&&!url.username&&!url.password&&/^\/riseongamestudio\/(?:cockdex|codex-cockpit)\/releases\//i.test(url.pathname)?url.href:'';}catch{return '';}}
+ function versionParts(value){return typeof value==='string'&&/^\d+\.\d+\.\d+$/.test(value)?value.split('.').map(Number):null;}
+ function newerVersion(candidate,current){const a=versionParts(candidate),b=versionParts(current);if(!a||!b)return false;for(let i=0;i<3;i++){if(a[i]!==b[i])return a[i]>b[i];}return false;}
+ function suppliedUpdateOrigins(){const origins=[];for(const value of updateOrigins){try{const url=new URL(value);if(['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname==='/'&&url.origin!==location.origin&&!origins.includes(url.origin))origins.push(url.origin);}catch{}}return origins.slice(0,8);}
+ async function probeUpdateOrigins(signal){
+  const results=await Promise.all(suppliedUpdateOrigins().map(async origin=>{
+   const abort=new AbortController(),cancel=()=>abort.abort(),timeout=setTimeout(cancel,1500);signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)abort.abort();
+   try{await fetch(new URL('/api/android-update',origin).href,{mode:'no-cors',credentials:'omit',cache:'no-store',signal:abort.signal});return origin;}catch{return '';}finally{clearTimeout(timeout);signal.removeEventListener('abort',cancel);}
+  }));return new Set(results.filter(Boolean));
+ }
+ function validLocalAndroidUpdate(){
+  const info=localAndroidUpdate;
+  return !!nativeAndroidVersion&&info?.available===true&&newerVersion(info.version,nativeAndroidVersion)&&info.download_path==='/download/Cockdex-android.apk'&&Number.isInteger(info.version_code)&&info.version_code>0&&Number.isSafeInteger(info.size)&&info.size>0&&/^[a-f0-9]{64}$/i.test(info.sha256||'');
+ }
+ function localAndroidLink(){
+  if(!validLocalAndroidUpdate())return '';
+  const info=localAndroidUpdate;
+  // Old native WebViews only route cross-origin links to the external browser.
+  // Origins come exclusively from this authenticated PC's connection-info.
+  const origins=suppliedUpdateOrigins().filter(origin=>reachableUpdateOrigins.has(origin)).map(origin=>new URL(origin));
+  origins.sort((a,b)=>Number(b.hostname.endsWith('.ts.net'))-Number(a.hostname.endsWith('.ts.net')));
+  const origin=!newerVersion('0.1.20',nativeAndroidVersion)?location.origin:origins[0]?.origin;
+  return origin?new URL(info.download_path,origin).href:'';
+ }
  function renderUpdates(){
   const state=updatesState||{},current=androidPlatform?appVersion:state.current||appVersion;
+  const releaseAvailable=nativeAndroidVersion?newerVersion(state.latest,nativeAndroidVersion):!!state.available;
+  const localAvailable=validLocalAndroidUpdate();
+  const releaseLink=releaseAvailable?safeReleaseLink(androidPlatform?state.android_url:state.windows_url):'';
+  const localLink=localAndroidLink(),useLocal=!!localLink&&!releaseLink;
+  const available=releaseAvailable||localAvailable,latest=useLocal||localAvailable&&!releaseAvailable?localAndroidUpdate.version:state.latest;
   setText(updatesVersion,'Phiên bản '+current+(androidPlatform?' · Android':' · Windows'));
   updatesCheck.disabled=updatesBusy||!!state.checking;
-  setText(updatesStatus,updatesBusy||state.checking?'Đang kiểm tra…':state.error?'Chưa kiểm tra được. '+state.error:state.available?'Có phiên bản '+state.latest+'.':state.latest?'Bạn đang dùng phiên bản mới nhất.':'Kiểm tra bản phát hành mới cho ứng dụng.');
-  updatesButton.classList.toggle('has-update',!!state.available);setAttribute(updatesButton,'aria-label',state.available?'Cài đặt · Có bản cập nhật':'Cài đặt');
-  const link=state.available?safeReleaseLink(androidPlatform?state.android_url:state.windows_url):'';
-  if(link)updatesDownload.href=link;else updatesDownload.removeAttribute('href');
-  setHidden(updatesDownload,!link);setText(updatesDownload,androidPlatform?'Tải APK Android':'Tải bản Windows');
+  setText(updatesStatus,updatesBusy||state.checking?'Đang kiểm tra…':available?'Có phiên bản '+latest+'.':state.error?'Chưa kiểm tra được. '+state.error:state.latest?'Bạn đang dùng phiên bản mới nhất.':'Kiểm tra bản phát hành mới cho ứng dụng.');
+  updatesButton.classList.toggle('has-update',available);setAttribute(updatesButton,'aria-label',available?'Cài đặt · Có bản cập nhật':'Cài đặt');
+  const link=releaseLink||(useLocal?localLink:'');
+  if(link)updatesDownload.href=nativeAndroidVersion&&!newerVersion('0.1.20',nativeAndroidVersion)?'cockdex://external?url='+encodeURIComponent(link):link;else updatesDownload.removeAttribute('href');
+  setHidden(updatesDownload,!link);setText(updatesDownload,useLocal?'Tải APK Android '+localAndroidUpdate.version+' từ PC':androidPlatform?'Tải APK Android':'Tải bản Windows');
+  setText(updatesNote,useLocal?'Nguồn tải: PC đã ghép · '+new URL(localLink).host+'. Tải xong, mở APK để cập nhật ứng dụng.':localAvailable&&!link?'PC có APK mới. Chưa có địa chỉ tải mở được ngoài ứng dụng; kiểm tra kết nối LAN hoặc Tailscale rồi thử lại.':'Khi có bản mới, tải bộ cài rồi cập nhật thủ công.');
+  setHidden(manualUpdate,!localAvailable||!!link);if(localAvailable&&!link){const value=new URL('/download/Cockdex-android.apk',location.origin).href;if(manualUpdateURL.value!==value)manualUpdateURL.value=value;}
  }
  async function checkUpdates(force=false,started=Date.now()){
   if(updatesBusy)return;clearTimeout(updatesTimer);updatesBusy=true;renderUpdates();
   const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),Math.min(4500,Math.max(50,8000-(Date.now()-started))));
   try{
-   const response=await fetch('/api/control/updates'+(force?'?force=1':''),{credentials:'same-origin',cache:'no-store',signal:abort.signal});
+   const options={credentials:'same-origin',cache:'no-store',signal:abort.signal};
+   const results=await Promise.allSettled([fetch('/api/control/updates'+(force?'?force=1':''),options),...(nativeAndroidVersion?[fetch('/api/android-update',options).then(async response=>response.ok?response.json():null),fetch('/api/control/connection-info',options).then(async response=>response.ok?response.json():null)]:[])]);
+   if(nativeAndroidVersion){
+    localAndroidUpdate=results[1].status==='fulfilled'?results[1].value:null;
+    updateOrigins=results[2].status==='fulfilled'&&Array.isArray(results[2].value?.origins)?results[2].value.origins:[];
+    reachableUpdateOrigins=newerVersion('0.1.20',nativeAndroidVersion)&&validLocalAndroidUpdate()?await probeUpdateOrigins(abort.signal):new Set();
+   }
+   if(results[0].status==='rejected')throw results[0].reason;
+   const response=results[0].value;
    if(!response.ok){if(response.status===401)updatesStarted=false;throw new Error(response.status===401?'Cần kết nối thiết bị trước.':'Máy chủ chưa trả lời.');}
    updatesState=await response.json();
   }catch(error){updatesState={...(updatesState||{}),checking:false,error:error.name==='AbortError'?'Máy chủ phản hồi quá lâu.':error.message};}
@@ -144,8 +310,12 @@
   else if(updatesState?.checking){updatesState={...updatesState,checking:false,error:'Đang kiểm tra ở nền. Bạn có thể kiểm tra lại sau.'};renderUpdates();}
  }
  function initialUpdates(){if(!updatesStarted){updatesStarted=true;checkUpdates();}}
- updatesButton.onclick=()=>{updatesReturn=document.activeElement;closeMobileDrawer();renderUpdates();if(updatesDialog.showModal)updatesDialog.showModal();else updatesDialog.setAttribute('open','');updatesClose.focus({preventScroll:true});initialUpdates();loadPet();loadDesktop();};
- function closeSettings(){if(updatesDialog.close)updatesDialog.close();else updatesDialog.removeAttribute('open');if(updatesReturn?.isConnected&&!updatesReturn.closest('[inert]'))updatesReturn.focus({preventScroll:true});else by('sidebar-open').focus({preventScroll:true});}
+ window.addEventListener('cockdex-update-required',()=>{if(!updatesDialog.open)updatesButton.click();updatesStatus.scrollIntoView?.({block:'nearest'});checkUpdates();});
+ updatesButton.onclick=()=>{if(navigation?.defer(()=>updatesButton.click()))return;if(navigation&&!navigation.openLayer('settings'))return;updatesReturn=document.activeElement;closeMobileDrawer();renderUpdates();if(updatesDialog.showModal)updatesDialog.showModal();else updatesDialog.setAttribute('open','');updatesClose.focus({preventScroll:true});initialUpdates();loadPet();loadDesktop();loadNotifications();
+  if(androidPlatform)window.monitorControl?.connectionStatus?.().then(state=>setHidden(unpair,state.local||!state.authenticated)).catch(()=>setHidden(unpair,true));
+ };
+ function closeSettings(){if(updatesDialog.close)updatesDialog.close();else updatesDialog.removeAttribute('open');navigation?.closeLayer('settings');if(updatesReturn?.isConnected&&!updatesReturn.closest('[inert]'))updatesReturn.focus({preventScroll:true});else by('sidebar-open').focus({preventScroll:true});}
+ updatesDialog.addEventListener('close',()=>navigation?.closeLayer('settings'));
  updatesClose.onclick=closeSettings;updatesDialog.addEventListener('click',event=>{if(event.target===updatesDialog)closeSettings();});
  updatesDialog.addEventListener('cancel',event=>{event.preventDefault();closeSettings();});
  updatesCheck.onclick=()=>checkUpdates(true);
@@ -157,23 +327,37 @@
  function stateOf(session){return pendingIds.has(session.id)?'waiting':session.status;}
  function choose(id){
   if(!/^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|unknown)$/.test(id))return;
+  if(navigation?.defer(()=>choose(id)))return;
   const alreadySelected=selection===id&&(activePage==='tasks'||overviewIsSplit());
-  if(!overviewIsSplit()){if(activePage==='overview')applyPage('tasks');else setPage('tasks');}if(!alreadySelected)openTask(id);
+  if(alreadySelected&&navigation?.coalesceHash(id))return;
+  const transition=!alreadySelected?navigation?.begin():null;
+  if(!overviewIsSplit())applyPage('tasks');if(!alreadySelected)originalOpenTask(id);
+  if(transition)navigation.commit(transition);
   closeMobileDrawer();
  }
  function rebuildKnown(){
-  pendingIds=new Set((control.pending||[]).map(request=>request.thread_id));
-  const map=new Map((data?.sessions||[]).filter(s=>!s.system_probe&&!(s.request_only&&s.id==='unknown')&&(!s.desktop||settings.source==='all')).map(s=>[s.id,s]));
+  const waiting=new Map();
+  for(const request of control.pending||[]){
+   if(request.state!=='pending')continue;
+   const question=['item/tool/requestUserInput','mcpServer/elicitation/request'].includes(request.method);
+   if(question||!waiting.has(request.thread_id))waiting.set(request.thread_id,question?'Cần trả lời':'Cần duyệt');
+  }
+  pendingIds=new Set(waiting.keys());
+  const sourceSessions=new Map((data?.sessions||[]).map(session=>[session.id,session]));
+  const map=new Map([...sourceSessions].filter(([,s])=>!s.system_probe&&matchesSessionSource(s,settings.source)));
   for(const thread of control.threads||[]){
-   if(!pendingIds.has(thread.id)&&data?.sessions?.some(session=>session.id===thread.id&&session.system_probe))continue;
+   const entry=sourceSessions.get(thread.id),indexed=entry?.request_only?null:entry;
+   if(!pendingIds.has(thread.id)&&indexed?.system_probe)continue;
    const previous=map.get(thread.id);
+   if(!matchesSessionSource(indexed||thread,settings.source))continue;
    if(!firstSeen.has(thread.id))firstSeen.set(thread.id,thread.created_at||data?.now||Date.now()/1000);
    // The rail projects metadata only; it does not duplicate controller messages.
-   map.set(thread.id,{...(previous||{}),id:thread.id,cwd:thread.cwd,title:thread.title||previous?.title,
+   map.set(thread.id,{...(previous||{}),id:thread.id,cwd:thread.cwd,title:previous?.desktop?previous.title:thread.title||previous?.title,
     status:thread.status,model:thread.model||previous?.model,controlled:true,local:true,request_only:false,
     last_activity:previous?.last_activity||thread.last_activity||firstSeen.get(thread.id)});
   }
-  known=[...map.values()].filter(s=>s.title&&!/^Đang đọc nội dung/.test(s.title));
+  known=[...map.values()].filter(s=>s.title&&!/^Đang đọc nội dung/.test(s.title))
+   .map(s=>waiting.has(s.id)?{...s,requestLabel:waiting.get(s.id)}:s);
   known.sort((a,b)=>(pendingIds.has(b.id)?1:0)-(pendingIds.has(a.id)?1:0)||
    compareSessions(a,b,settings.sort,data?.now||Date.now()/1000));
  }
@@ -188,7 +372,7 @@
     settings.status==='running'&&state==='running'||settings.status==='idle'&&state==='idle'||settings.status==='recent'&&recent;
   });
  }
- function sectionOf(session){if(session.request_only)return 'Chỉ có log API';if(pendingIds.has(session.id))return 'Cần bạn trả lời';
+ function sectionOf(session){if(pendingIds.has(session.id))return 'Cần bạn xử lý';
   if(settings.group==='project')return session.project||session.cwd?.replace(/\\/g,'/').split('/').at(-1)||'Không rõ dự án';
   if(settings.group==='model')return session.model||'Không rõ model';
   if(settings.group==='status')return labels[stateOf(session)]||stateOf(session);
@@ -219,10 +403,10 @@
      row.append(dot,title,meta);row.onclick=()=>choose(session.id);rows.set(session.id,row);
     }
     wanted.add(session.id);
-    const state=stateOf(session),title=displayTitle(session.title),selected=session.id===selection;
+    const state=stateOf(session),title=sessionTitle(session),selected=session.id===selection;
     setClass(row,'chat-list-row '+state+(selected?' active':''));setAttribute(row,'aria-current',String(selected));
     setAttribute(row,'title',title+(session.cwd?'\n'+session.cwd:''));setText(row.children[1],title);
-    setText(row.lastChild,state==='waiting'?'Cần trả lời':state==='running'?'Đang chạy':'');
+    setText(row.lastChild,session.requestLabel||(state==='running'?'Đang chạy':''));
     setClass(row.firstChild,'dot '+(state==='waiting'?'stopped':state));children.push(row);
    }
   }
@@ -240,14 +424,16 @@
   setHidden(by('session-count'),true);
  }
  function renderHeader(){
-  const session=known.find(s=>s.id===selection);
-  const title=activePage==='overview'?'Tất cả phiên':activePage==='accounts'?'Tài khoản':activePage==='stats'?'Thống kê':session?displayTitle(session.title):'Codex Cockpit';
+  const session=currentSession();
+  const title=activePage==='overview'?'Tất cả phiên':activePage==='accounts'?'Tài khoản':activePage==='stats'?'Thống kê':session?sessionTitle(session):'Cockdex';
   setText(by('shell-chat-title'),title);
   setText(by('shell-chat-model'),activePage==='tasks'&&session?(session.model||''):'');
-  setAttribute(by('shell-chat-title'),'title',session?.title?displayTitle(session.title):title);
+  setHidden(by('shell-chat-info'),!session||activePage!=='tasks'&&!overviewIsSplit());
+  setAttribute(by('shell-chat-title'),'title',session?.title?sessionTitle(session):title);
+  syncAgents();renderAgents();
  }
  function decorateComposer(){
-  const session=known.find(item=>item.id===selection);
+  const session=currentSession();
   for(const form of document.querySelectorAll('#controlled-detail .control-composer,#readonly-detail .control-composer')){
    let context=form.querySelector('.shell-composer-context');
    if(!context){context=document.createElement('div');context.className='shell-composer-context';context.setAttribute('aria-label','Ngữ cảnh hội thoại');
@@ -259,7 +445,7 @@
    setHidden(context,!folder&&!session?.model);
   }
  }
- function select(id){if(selection!==id){selection=id;try{localStorage.setItem('monitor-selected-chat',id);}catch{}}
+ function select(id){if(selection!==id){selection=id;selectedSession=null;try{localStorage.setItem('monitor-selected-chat',id);}catch{}}
   mount();renderList();renderHeader();}
  const readReceipts=new Set();
  function acknowledgeRead(id,revision,status){
@@ -269,7 +455,7 @@
   window.monitorControl.markRead(id,String(revision)).catch(()=>readReceipts.delete(key));
  }
  function acknowledgeControlled(){const thread=control.threads?.find(item=>item.id===selection),pending=control.pending?.find(item=>item.thread_id===selection&&item.state==='pending');if(thread)acknowledgeRead(thread.id,pending?.key||thread.messages?.at(-1)?.id,thread.status);}
- function detailRendered(session){mount();if(session)acknowledgeRead(session.id,String(session.entries_seen??''),session.status);}
+ function detailRendered(session){if(session?.id===selection){selectedSession=session;renderHeader();}mount();if(session){window.monitorControl?.observeThreadState?.(session.id,session.status);acknowledgeRead(session.id,String(session.entries_seen??''),session.status);}}
  function mount(){
   if(activePage!=='tasks'&&!overviewIsSplit())return;
   const owned=!!window.monitorControl?.owns(selection),show=!!selection;
@@ -277,6 +463,7 @@
   setHidden(by('controlled-detail'),!show||!owned);setHidden(by('readonly-detail'),!show||owned);
   const host=owned?by('controlled-detail'):by('readonly-detail'),key=selection+':'+owned;
   if(show&&mounted!==key&&window.monitorControl){mounted=key;window.monitorControl.embed(host,selection);}
+  window.monitorControl?.syncTranscriptHost?.();
   decorateComposer();
  }
  const overviewButton=document.createElement('button');overviewButton.type='button';overviewButton.id='page-overview';overviewButton.className='nav-item';
@@ -341,10 +528,10 @@
  if(window.IntersectionObserver){const observer=new IntersectionObserver(entries=>{if(activePage==='overview'&&!overviewMore.hidden&&entries.some(entry=>entry.isIntersecting))overviewMore.click();},{root:overview,rootMargin:'900px 0px'});observer.observe(overviewMore);}
  overviewButton.onclick=()=>{if(activePage==='overview')refresh();else setPage('overview');};
  const originalOpenTask=openTask;
- openTask=function(id,trigger){if(activePage==='overview'&&!overviewIsSplit()){choose(id);return;}return originalOpenTask(id,trigger);};
+ openTask=function(id,trigger){if(activePage==='overview'){choose(id);return;}return originalOpenTask(id,trigger);};
  const originalApplyPage=applyPage;
  applyPage=function(name){
-  if(activePage==='overview'){overviewView=settings.view;overviewDensity=settings.density;}
+  if(activePage==='overview'&&!navigation?.replaying){overviewView=settings.view;overviewDensity=settings.density;}
   settings.view=name==='overview'?overviewView:'split';settings.density=name==='overview'?overviewDensity:'compact';
   by('view').value=settings.view;by('density').value=settings.density;applyView();
   originalApplyPage(name);setHidden(overview,name!=='overview');overviewButton.classList.toggle('active',name==='overview');
@@ -352,7 +539,7 @@
   app.classList.toggle('overview-page',name==='overview');setHidden(document.querySelector('.toolbar'),false);layoutOverview();
   setHidden(by('shell-chat-model'),name!=='tasks');setHidden(document.querySelector('.shell-footer'),name!=='tasks');
   if(name==='tasks')mount();renderHeader();closeMobileDrawer();};
- const newChat=()=>{closeMobileDrawer();window.monitorControl?.newChat();};
+ const newChat=()=>{if(navigation?.defer(newChat))return;closeMobileDrawer();if(navigation?.defer(newChat))return;window.monitorControl?.newChat();};
  by('shell-new').onclick=by('shell-new-mobile').onclick=by('shell-welcome-new').onclick=newChat;
  by('sidebar-open').onclick=()=>sidebar(mobile()?!drawerOpen():true);
  by('sidebar-close').onclick=()=>sidebar(false);by('sidebar-scrim').onclick=()=>sidebar(false);
@@ -371,11 +558,23 @@
   layoutOverview();renderOverview();
  }});
  by('shell-phone').onclick=()=>window.monitorControl?.pairPhone();
- by('shell-chat-info').onclick=()=>by('workspace').classList.toggle('show-chat-info');
+ by('shell-chat-info').onclick=()=>{
+  const session=currentSession();if(!session)return;
+  if(navigation?.defer(()=>by('shell-chat-info').click()))return;
+  if(navigation&&!navigation.openLayer('info'))return;
+  infoBody.replaceChildren();
+  for(const [name,value]of [['Tên',sessionTitle(session)],['Thư mục làm việc',session.cwd],['Model',session.model],['Trạng thái',session.requestLabel||labels[session.status]]]){
+   if(!value)continue;const term=document.createElement('dt'),description=document.createElement('dd');
+   term.textContent=name;description.textContent=value;infoBody.append(term,description);
+  }
+  if(infoDialog.showModal)infoDialog.showModal();else infoDialog.setAttribute('open','');
+  infoClose.focus({preventScroll:true});
+ };
+ infoDialog.addEventListener('close',()=>navigation?.closeLayer('info'));
  setAttribute(by('sidebar-open'),'aria-controls','app-sidebar');
  searchRegion.id='sidebar-search-region';setAttribute(by('shell-search'),'aria-controls',searchRegion.id);
  document.addEventListener('keydown',event=>{
-  if(updatesDialog.open||document.querySelector('.view-options-panel[open]'))return;
+  if(updatesDialog.open||agentDialog.open||document.querySelector('.view-options-panel[open]'))return;
   const editing=!!event.target.closest?.('input,textarea,select,[contenteditable]');
   if((event.key==='/'&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&!editing)||
      event.key.toLowerCase()==='k'&&(event.ctrlKey||event.metaKey)){
@@ -389,7 +588,7 @@
   }
  },true);
  document.addEventListener('keydown',event=>{
-  if(updatesDialog.open||document.querySelector('.view-options-panel[open]'))return;
+  if(updatesDialog.open||agentDialog.open||document.querySelector('.view-options-panel[open]'))return;
   if(!mobile()||!drawerOpen())return;
   if(event.key==='Escape'){sidebar(false);event.preventDefault();event.stopPropagation();return;}
   if(event.key==='Tab'){
@@ -401,6 +600,14 @@
   }
  });
  window.addEventListener('monitor-control-state',event=>{control=event.detail;rebuildKnown();window.chatFilters?.update({accounts:data?.accounts||[],sessions:known});renderList();mount();renderOverview();renderHeader();queueMicrotask(()=>{if(document){decorateComposer();acknowledgeControlled();}});initialUpdates();});
+ window.addEventListener('monitor-pair-count',event=>{
+  const count=event.detail;
+  setHidden(pairingCount,!count);setText(pairingCount,count?String(count):'');
+  setText(pairingLabel,count?'Duyệt ghép nối':'Ghép điện thoại');
+  pairingButton.classList.toggle('pair-pending',count>0);
+  const label=count?count+' yêu cầu ghép nối đang chờ duyệt':'Ghép điện thoại';
+  setAttribute(pairingButton,'aria-label',label);setAttribute(pairingButton,'title',label);
+ });
  window.addEventListener('chat-filters-change',()=>{renderList();renderOverview();});
  window.addEventListener('monitor-control-select',event=>choose(event.detail.thread_id));
  function viewport(){
@@ -416,16 +623,152 @@
  function breakpoint(){app.classList.remove('sidebar-open');content.inert=false;
   if(mobile())sidebar(false,false);else{let collapsed=false;try{collapsed=localStorage.getItem('monitor-sidebar-collapsed')==='true';}catch{}sidebar(!collapsed,false);}viewport();}
  window.visualViewport?.addEventListener('resize',viewport);window.addEventListener('resize',viewport);
+ const selectionReply=document.createElement('button');selectionReply.type='button';selectionReply.className='selection-reply';selectionReply.textContent='Trả lời đoạn này';selectionReply.hidden=true;document.body.append(selectionReply);let selectedExcerpt='';
+ function offerSelectionReply(){const selection=window.getSelection?.(),node=selection?.anchorNode,element=node?.nodeType===1?node:node?.parentElement;const text=selection?.toString().trim();if(!text||!element?.closest('.chat-message,.control-message')||!window.monitorControl?.quoteSelection){selectionReply.hidden=true;return;}selectedExcerpt=text.slice(0,8000);const range=selection.getRangeAt(0),bounds=range.getBoundingClientRect?.();selectionReply.style.left=Math.max(8,Math.min(window.innerWidth-170,bounds?.left||16))+'px';selectionReply.style.top=Math.max(8,Math.min((window.visualViewport?.height||window.innerHeight)-48,(bounds?.bottom||80)+8))+'px';selectionReply.hidden=false;}
+ selectionReply.onpointerdown=event=>event.preventDefault();selectionReply.onclick=()=>{window.monitorControl?.quoteSelection(selectedExcerpt);window.getSelection?.()?.removeAllRanges();selectionReply.hidden=true;};
+ document.addEventListener('selectionchange',()=>queueMicrotask(offerSelectionReply));document.addEventListener('mouseup',offerSelectionReply);document.addEventListener('touchend',()=>setTimeout(offerSelectionReply,100));
  document.addEventListener('focusin',viewport);document.addEventListener('focusout',()=>queueMicrotask(viewport));
  mobileQuery.addEventListener?.('change',breakpoint);
+ function createNavigation(){
+  const entries=new Map(),pages=new Set(['overview','tasks','accounts','stats']);
+  let current=null,replaying=false,pending=false,transitioning=false,queuedAction=null,serial=0;
+  const key=()=>Date.now().toString(36)+'-'+(++serial);
+  const route=()=>({page:activePage,selection:selection||''});
+  const sameRoute=(left,right)=>left?.page===right?.page&&left?.selection===right?.selection;
+  const selectors=['#overview-workspace','#overview-workspace .overview-content','#overview-workspace .overview-list','#overview-collection','#collection','#workspace','#accounts-workspace','#stats-workspace','#detail .detail-scroll','#controlled-detail .control-timeline'];
+  function capture(){
+   const scroll={};for(const selector of selectors){const element=document.querySelector(selector);if(element)scroll[selector]=element.scrollTop;}
+   const feeds={};for(const element of document.querySelectorAll('#overview-collection [data-session] .feed'))feeds[element.closest('[data-session]').dataset.session]=element.scrollTop;
+   return {settings:{...settings},filters:window.chatFilters?.getState(),overviewView,overviewDensity,sidebarCollapsed:app.classList.contains('sidebar-collapsed'),scroll,feeds};
+  }
+  function remember(state){entries.set(state.key,state);while(entries.size>64)entries.delete(entries.keys().next().value);return state;}
+  function url(value){return location.pathname+location.search+(value.page==='tasks'&&value.selection?'#s='+encodeURIComponent(value.selection):'#page='+value.page);}
+  function write(state,replace){
+   current=remember(state);const value={...history.state,cockdexNav:state};delete value.cockpitChatImage;
+   history[replace?'replaceState':'pushState'](value,'',url(state.route));
+  }
+  function saveCurrent(writeHistory=true){
+   if(!current)return;
+   current=remember({...current,snapshot:capture()});
+   if(current.overlay&&current.baseKey&&entries.has(current.baseKey)){
+    const base=entries.get(current.baseKey);remember({...base,snapshot:current.snapshot});
+   }
+   if(writeHistory)history.replaceState({...history.state,cockdexNav:current},'');
+  }
+  function begin(){
+   if(replaying)return null;
+   const externalHash=!history.state?.cockdexNav&&!!location.hash;
+   saveCurrent(!externalHash);
+   transitioning=true;
+   return {replace:!!current?.overlay||externalHash,depth:(current?.depth||0)+(current?.overlay?0:1)};
+  }
+  function commit(transition){if(!transition||replaying)return;write({version:1,key:key(),route:route(),snapshot:capture(),depth:transition.depth},transition.replace);transitioning=false;}
+  function defer(action){if(replaying||!pending)return false;queuedAction=action;return true;}
+  function coalesceHash(id){
+   const params=new URLSearchParams(location.hash.slice(1));
+   if(replaying||history.state?.cockdexNav||!current||current.route.selection!==id||(params.get('control')||params.get('s'))!==id)return false;
+   // A warm notification may append another hash entry for the chat already open.
+   // Return to that owned entry instead of adding a second Back step for the user.
+   // The controller has already captured its exact request key from this hash.
+   saveCurrent(false);
+   if(!current.depth){write(current,true);return true;}
+   pending=true;history.go(current.overlay?-2:-1);return true;
+  }
+  function openLayer(overlay,target=''){
+   if(replaying)return true;
+   if(pending)return false;
+   if(current?.overlay===overlay&&current.target===target)return true;
+   const transition=begin(),baseKey=current?.overlay?current.baseKey:current.key;
+   replaying=true;
+   try{
+    if(overlay!=='settings')closeDialog(updatesDialog);
+    if(overlay!=='info')closeDialog(infoDialog);
+    if(overlay!=='agents')closeDialog(agentDialog);
+    for(const panel of document.querySelectorAll('.view-options-panel[open]'))if(overlay!=='options'||panel.id!==target)panel.querySelector('.view-options-close')?.click();
+   }finally{replaying=false;}
+   if(overlay!=='drawer'&&mobile()&&drawerOpen()){replaying=true;try{sidebar(false,false);}finally{replaying=false;}}
+   write({version:1,key:key(),route:route(),snapshot:capture(),depth:transition.depth,overlay,target,baseKey},transition.replace);
+   transitioning=false;
+   return true;
+  }
+  function closeLayer(overlay,target=''){
+   if(replaying||pending||transitioning||current?.overlay!==overlay||current.target!==target)return;
+   pending=true;history.back();
+  }
+  function closeDialog(dialog){if(!dialog.open)return;if(typeof dialog.close==='function')dialog.close();else dialog.removeAttribute('open');}
+  function restoreScroll(snapshot,stateKey){
+   const restore=()=>{
+    if(current?.key!==stateKey)return;
+    for(const [selector,top]of Object.entries(snapshot?.scroll||{})){const element=document.querySelector(selector);if(element)element.scrollTop=top;}
+    for(const element of document.querySelectorAll('#overview-collection [data-session] .feed')){const id=element.closest('[data-session]').dataset.session;if(Object.hasOwn(snapshot?.feeds||{},id))element.scrollTop=snapshot.feeds[id];}
+   };
+   restore();requestAnimationFrame(restore);
+  }
+  function restore(value){
+   const state=entries.get(value.key)||value;
+   if(!pages.has(state.route?.page))return;
+   current=remember(state);replaying=true;
+   try{
+    const snapshot=state.snapshot||{};
+    closeDialog(updatesDialog);closeDialog(infoDialog);closeDialog(agentDialog);for(const panel of document.querySelectorAll('.view-options-panel[open]'))panel.querySelector('.view-options-close')?.click();sidebar(mobile()?false:!snapshot.sidebarCollapsed,false);
+    if(!['pair','create'].includes(state.overlay))window.monitorControl?.closeModal?.();
+    if(snapshot.settings){Object.assign(settings,snapshot.settings);for(const name of ['search','view','density','status','group','sort','window','source'])if(by(name)&&Object.hasOwn(settings,name))by(name).value=settings[name];}
+    overviewView=snapshot.overviewView||overviewView;overviewDensity=snapshot.overviewDensity||overviewDensity;
+    for(const [name,value]of Object.entries(snapshot.filters||{})){const control=by('chat-filter-'+name);if(control&&control.value!==value){control.value=value;control.dispatchEvent(new Event('change',{bubbles:true}));}}
+    const id=state.route.selection||'',changed=selection!==id;
+    selection=id;selected=id||null;if(changed)selectedSession=null;
+    rebuildKnown();applyPage(state.route.page);renderList();renderHeader();
+    if(id&&(state.route.page==='tasks'||overviewIsSplit())){
+     if(changed||views.panel.id!==id)originalOpenTask(id);else mount();
+    }
+    if(state.overlay==='settings')updatesButton.click();else if(state.overlay==='info')by('shell-chat-info').click();else if(state.overlay==='agents')agentButton.click();else if(state.overlay==='drawer')sidebar(true,false);else if(state.overlay==='options')document.querySelector('[aria-controls="'+state.target+'"]')?.click();else if(state.overlay==='pair')window.monitorControl?.pairPhone(state.target||'');else if(state.overlay==='create')window.monitorControl?.newChat();
+    restoreScroll(snapshot,state.key);
+   }finally{replaying=false;}
+  }
+  window.addEventListener('popstate',event=>{
+   const value=event.state?.cockdexNav;
+   if(value?.version===1&&pages.has(value.route?.page)){
+    // Image overlays copy the current route entry; their own listener closes the image.
+    if(value.key!==current?.key){saveCurrent(false);restore(value);}
+    pending=false;const action=queuedAction;queuedAction=null;if(action)queueMicrotask(action);
+   }
+  });
+  function back(){
+   if(pending)return true;
+   const image=document.querySelector('.chat-image-viewer[open]');
+   if(image){pending=!!history.state?.cockpitChatImage;image.querySelector('.chat-image-close')?.click();return true;}
+   if(updatesDialog.open){closeSettings();return true;}
+   if(infoDialog.open){infoClose.click();return true;}
+   if(agentDialog.open){closeAgents();return true;}
+   const options=document.querySelector('.view-options-panel[open]');
+   if(options){options.querySelector('.view-options-close')?.click();return true;}
+   const control=document.querySelector('.control-overlay:not([hidden])');
+   if(control&&window.monitorControl?.closeModal){pending=!!history.state?.cockpitNewChat;return window.monitorControl.closeModal();}
+   if(mobile()&&drawerOpen()){sidebar(false);return true;}
+   if(current?.depth>0){saveCurrent();pending=true;history.back();return true;}
+   return false;
+  }
+  const initial=route(),snapshot=capture();
+  const existing=history.state?.cockdexNav;
+  if(existing?.version===1&&sameRoute(existing.route,initial))write({...existing,snapshot},true);
+  else if(initial.page==='tasks'&&initial.selection){
+   const rootSnapshot={...snapshot,settings:{...snapshot.settings,view:overviewView,density:overviewDensity}};
+   write({version:1,key:key(),route:{page:'overview',selection:''},snapshot:rootSnapshot,depth:0},true);
+   write({version:1,key:key(),route:initial,snapshot,depth:1},false);
+  }else write({version:1,key:key(),route:initial,snapshot,depth:0},true);
+  setPage=function(name){if(activePage===name)return;if(defer(()=>setPage(name)))return;const transition=begin();applyPage(name);commit(transition);};
+  window.CockdexNavigation={back,defer,openLayer,closeLayer,get pending(){return pending;},get canGoBack(){return pending||!!current?.overlay||current?.depth>0;}};
+  return {begin,commit,openLayer,closeLayer,defer,coalesceHash,get replaying(){return replaying;},ownsHash:()=>history.state?.cockdexNav?.key===current?.key};
+ }
  settings.view='split';settings.density='compact';if(!Object.hasOwn(savedToolbar,'status'))settings.status='all';
  for(const key of ['view','group','status','density'])by(key).value=settings[key];
- window.chatShell={update,select,detailRendered,choose,selectedContext:()=>{const session=activePage==='tasks'?known.find(s=>s.id===selection):null;return session?.cwd?{cwd:session.cwd,project:session.project||''}:null;}};
+ window.chatShell={update,select,detailRendered,choose,selectedContext:()=>{const session=activePage==='tasks'?currentSession():null;return session?.cwd?{cwd:session.cwd,project:session.project||''}:null;}};
  initializeBrand();
  searchBox(!!settings.search,false);
  if(window.monitorControl)control=window.monitorControl.getState();rebuildKnown();breakpoint();
  window.removeEventListener('hashchange',readHash);
- readHash=function(){const params=new URLSearchParams(location.hash.slice(1));if(params.get('settings')==='pet'){updatesButton.click();petSection.scrollIntoView?.({block:'start'});return;}const id=params.get('s')||params.get('control');if(id)choose(id);};
+ readHash=function(){if(navigation?.ownsHash())return;const params=new URLSearchParams(location.hash.slice(1)),section=params.get('settings');if(section==='pet'){updatesButton.click();petSection.scrollIntoView?.({block:'start'});return;}if(section==='pair'){history.replaceState(history.state,'',location.pathname+location.search);window.monitorControl?.pairPhone(params.get('pair_request')||'');return;}const id=params.get('s')||params.get('control');if(id)choose(id);else if(['overview','tasks','accounts','stats'].includes(params.get('page')))setPage(params.get('page'));};
  window.addEventListener('hashchange',readHash);
- startMonitor();if(!selection)applyPage('overview');else mount();
+ startMonitor();if(!selection)applyPage('overview');else mount();navigation=createNavigation();
+ if(updatesDialog.open)navigation.openLayer('settings');
 })();

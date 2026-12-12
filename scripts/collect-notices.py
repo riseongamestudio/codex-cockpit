@@ -7,7 +7,7 @@ import sys
 root = Path(__file__).resolve().parents[1]
 target = root / "build" / "third-party"
 target.mkdir(parents=True, exist_ok=True)
-lines = ["Codex Cockpit - bundled third-party components", "",
+lines = ["Cockdex - bundled third-party components", "",
          "This file records the build environment; build tools may not be present at runtime.",
          "Original license and notice files follow in this directory.", ""]
 for dist in sorted(metadata.distributions(), key=lambda d: d.metadata["Name"].lower()):

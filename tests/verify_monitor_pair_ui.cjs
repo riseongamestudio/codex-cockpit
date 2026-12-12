@@ -6,7 +6,10 @@ const page=url=>{const doc=new JSDOM('<body><div class="topbar"></div></body>',{
 (async()=>{
  const phone=page('http://192.168.1.10:8765/');let posts=[];
  phone.window.fetch=async(url,opts={})=>{const body=opts.body?JSON.parse(opts.body):null;if(body)posts.push({url,body});let result={version:1,threads:[],pending:[]};if(url.endsWith('/status')&&!body)result={local:false,authenticated:false};else if(url.endsWith('pair/request'))result={request_id:'b'.repeat(64),state:'pending',expires_at:Date.now()/1000+120};else if(url.endsWith('pair/status'))result={state:'approved'};else if(url.endsWith('pair/claim'))result={csrf:'paired-csrf'};return {ok:true,json:async()=>result};};
+ const startupCover=phone.window.document.createElement('div');startupCover.id='boot-feedback';phone.window.document.body.append(startupCover);
+ phone.window.CockdexStartup={complete(){startupCover.remove();}};
  phone.window.eval(code);await tick();
+ assert.equal(phone.window.document.getElementById('boot-feedback'),null,'pairing form removes the startup cover so its buttons accept taps');
  assert.equal(phone.window.document.querySelector('.control-overlay').hidden,false,'remote unauthenticated launch opens pairing immediately');
  const form=phone.window.document.querySelector('.control-login');assert(form);
  assert.equal(form.querySelector('button').textContent,'Yêu cầu kết nối');
@@ -19,8 +22,21 @@ const page=url=>{const doc=new JSDOM('<body><div class="topbar"></div></body>',{
  assert(phone.window.document.querySelector('.control-timeline'),'successful approval opens normal controller UI');
  phone.window.close();
  const pc=page('http://127.0.0.1:8765/');let decision='',rowState='pending';
- pc.window.fetch=async(url,opts={})=>{const body=opts.body?JSON.parse(opts.body):null;let data={version:1,threads:[],pending:[]};if(url.endsWith('/status'))data={local:true,authenticated:true,csrf:'pc-csrf'};else if(url.endsWith('pair/requests'))data={requests:[{request_id:'d'.repeat(64),label:'<img src=x>',state:rowState}]};else if(url.endsWith('pair/approve')){assert.equal(opts.headers['X-Monitor-CSRF'],'pc-csrf');decision=body.decision;rowState='approved';data={state:rowState};}return {ok:true,json:async()=>data};};
- pc.window.eval(code);await tick();pc.window.monitorControl.pairPhone();await tick();
+ const requestId='d'.repeat(64);
+ pc.window.fetch=async(url,opts={})=>{const body=opts.body?JSON.parse(opts.body):null;let data={version:1,threads:[],pending:[],pair_pending:rowState==='pending'?1:0,latest_pair_request:rowState==='pending'?requestId:''};if(url.endsWith('/status'))data={local:true,authenticated:true,csrf:'pc-csrf'};else if(url.endsWith('pair/requests'))data={requests:[{request_id:requestId,label:'<img src=x>',state:rowState}]};else if(url.endsWith('pair/approve')){assert.equal(opts.headers['X-Monitor-CSRF'],'pc-csrf');assert.equal(body.request_id,requestId);decision=body.decision;rowState='approved';data={state:rowState};}return {ok:true,json:async()=>data};};
+ let count=0;
+ pc.window.addEventListener('monitor-pair-count',event=>{count=event.detail;});
+ pc.window.eval(code);await tick();await tick();
+ assert.equal(count,1);
+ assert.equal(pc.window.document.querySelector('.control-dialog h2').textContent,'Ghép điện thoại');
+ const overlay=pc.window.document.querySelector('.control-overlay');
+ const back=[...overlay.querySelectorAll('button')].find(b=>b.textContent==='Quay lại');
+ back.click();await tick();
+ assert(overlay.hidden,'Back returns directly to the underlying app');
+ assert.equal(count,1,'dismissal preserves the pending badge');
+ pc.window.document.dispatchEvent(new pc.window.Event('visibilitychange'));await tick();
+ assert(overlay.hidden,'the same request does not reopen after dismissal');
+ pc.window.monitorControl.pairPhone(requestId);await tick();
  const row=pc.window.document.querySelector('.control-pair-request');assert(row);
  assert.equal(row.querySelector('img'),null,'device labels are rendered as text');
  assert.equal(row.querySelector('h3').textContent,'<img src=x>');

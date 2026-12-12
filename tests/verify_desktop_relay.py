@@ -13,7 +13,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'app'))
-from desktop_relay import Relay, RelayAdapter, RelayError, RelayHTTP, GATES, load_plan, pump, run_relay, write_all
+from desktop_relay import Relay, RelayAdapter, RelayError, RelayHTTP, GATES, load_plan, pump, run_relay, write_all, desktop_mcp_launch_args
 
 
 def reject(action):
@@ -48,6 +48,17 @@ def unit():
         reject(lambda: relay.respond(wrong))
     relay.respond(body(relay, response={'decision': 'decline'}))
     assert json.loads(writes[-1]) == {'jsonrpc': '2.0', 'id': 7, 'result': {'decision': 'decline'}}
+    relay.observe(request('session', availableDecisions=['acceptForSession', 'decline']))
+    relay.respond(body(relay, 'session', {'decision': 'acceptForSession'}))
+    assert json.loads(writes[-1])['result'] == {'decision': 'acceptForSession'}
+    relay.observe({'method': 'serverRequest/resolved', 'params': {'requestId': 'session'}})
+    proposal = ['python', 'safe_fixture.py']
+    relay.observe(request('policy', proposedExecpolicyAmendment=proposal))
+    reject(lambda: relay.respond(body(relay, 'policy', {'decision': {'acceptWithExecpolicyAmendment': {'execpolicy_amendment': ['python']}}})))
+    decision = {'acceptWithExecpolicyAmendment': {'execpolicy_amendment': proposal}}
+    relay.respond(body(relay, 'policy', {'decision': decision}))
+    assert json.loads(writes[-1])['result']['decision'] == decision
+    relay.observe({'method': 'serverRequest/resolved', 'params': {'requestId': 'policy'}})
     assert relay.desktop_message(b'{"id":7,"result":{"decision":"accept"}}\n') is False
     reject(lambda: relay.respond(body(relay)))
     relay.observe({'method': 'serverRequest/resolved', 'params': {'requestId': 7}})
@@ -82,11 +93,43 @@ def unit():
     relay.observe(request('m', 'mcpServer/elicitation/request', mode='form', requestedSchema={'type': 'object', 'properties': {'ok': {'type': 'boolean'}}, 'required': ['ok']}))
     reject(lambda: relay.respond(body(relay, 'm', {'action': 'accept', 'content': {'ok': 'yes'}})))
     relay.respond(body(relay, 'm', {'action': 'accept', 'content': {'ok': True}}))
+    for scope in ('session', 'always'):
+        native = request('persist-' + scope, 'mcpServer/elicitation/request', mode='form',
+                         requestedSchema={'type': 'object', 'properties': {}},
+                         _meta={'codex_approval_kind': 'mcp_tool_call', 'persist': ['session', 'always']})
+        relay.observe(native)
+        response = {'action': 'accept', 'content': {}, '_meta': {'persist': scope}}
+        relay.respond(body(relay, native['id'], response))
+        assert json.loads(writes[-1])['result'] == response
+    relay.observe(request('narrow-persist', 'mcpServer/elicitation/request', mode='form',
+                          requestedSchema={'type': 'object', 'properties': {}},
+                          _meta={'codex_approval_kind': 'mcp_tool_call', 'persist': 'session'}))
+    for metadata in ({'persist': 'always'}, {'persist': 'session', 'approvals_reviewer': 'auto'},
+                     {'persist': 'session', 'all_sites': True}, {'persist': ['session']}):
+        reject(lambda: relay.respond(body(relay, 'narrow-persist', {'action': 'accept', 'content': {}, '_meta': metadata})))
+    relay.respond(body(relay, 'narrow-persist', {'action': 'accept', 'content': {}, '_meta': {'persist': 'session'}}))
+    relay.observe(request('no-persist', 'mcpServer/elicitation/request', mode='form', requestedSchema={'type': 'object', 'properties': {}}))
+    reject(lambda: relay.respond(body(relay, 'no-persist', {'action': 'accept', 'content': {}, '_meta': {'persist': 'session'}})))
     relay.observe(request('nullable-form', 'mcpServer/elicitation/request', mode='form',
                           requestedSchema={'type': 'object', 'required': None, 'properties': {
                               'name': {'type': 'string', 'minLength': None, 'maxLength': None},
                               'count': {'type': 'number', 'minimum': None, 'maximum': None}}}))
     relay.respond(body(relay, 'nullable-form', {'action': 'accept', 'content': {'name': 'valid', 'count': 1}}))
+    # Native titled enums carry labels separately from their exact response values.
+    relay.observe(request('titled-form', 'mcpServer/elicitation/request', mode='form', requestedSchema={
+        'type': 'object', 'required': ['single', 'multi', 'plain'], 'properties': {
+            'single': {'type': 'string', 'oneOf': [{'const': 'a', 'title': 'Alpha'}, {'const': 'b', 'title': 'Beta'}]},
+            'multi': {'type': 'array', 'minItems': 1, 'maxItems': 1, 'items': {
+                'anyOf': [{'const': 'x', 'title': 'First'}, {'const': 'y', 'title': 'Second'}]}},
+            'plain': {'type': 'array', 'minItems': None, 'maxItems': None, 'items': {'type': 'string', 'enum': ['raw']}}}}))
+    for content in ({'single': 'Alpha', 'multi': ['x'], 'plain': ['raw']},
+                    {'single': 'b', 'multi': [], 'plain': ['raw']},
+                    {'single': 'b', 'multi': ['x', 'y'], 'plain': ['raw']},
+                    {'single': 'b', 'multi': ['unknown'], 'plain': ['raw']},
+                    {'single': 'b', 'multi': ['x'], 'plain': ['not-offered']}):
+        reject(lambda: relay.respond(body(relay, 'titled-form', {'action': 'accept', 'content': content})))
+    relay.respond(body(relay, 'titled-form', {'action': 'accept', 'content': {'single': 'b', 'multi': ['y'], 'plain': ['raw']}}))
+    assert json.loads(writes[-1])['result']['content'] == {'single': 'b', 'multi': ['y'], 'plain': ['raw']}
     relay.observe(request('private', 'mcpServer/elicitation/request', mode='url'))
     reject(lambda: relay.respond(body(relay, 'private', {'action': 'accept'})))
     relay.observe(request('expired'))
@@ -163,7 +206,8 @@ print(json.dumps({"id":99,"result":{"closed":True}}),flush=True)
         # This synthetic plan authorizes only an isolated Python fixture executable.
         plan.update(enabled=True, reviewed=True, gates={key: True for key in GATES})
         plan_path.write_text(json.dumps(plan), encoding='utf-8')
-        process = subprocess.Popen([sys.executable, str(ROOT / 'app' / 'desktop_relay.py'), '--plan', str(plan_path),
+        bootstrap = 'import sys,runpy;sys.path.insert(0,sys.argv.pop(1));runpy.run_module("desktop_relay",run_name="__main__")'
+        process = subprocess.Popen([sys.executable, '-c', bootstrap, str(ROOT / 'app'), '--plan', str(plan_path),
                                     '--', str(fixture), 'app-server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         adapter = RelayAdapter(registry)
         try:
@@ -246,6 +290,67 @@ def fallback_fixture():
                 assert desktop_relay.main(['-c', 'features.windows_sandbox_service=false', 'app-server']) == 0
                 assert run.call_args.args[0] == [str(current), '-c', 'features.windows_sandbox_service=false', 'app-server']
     print('PASS: stale registry/bind failure same-child passthrough + updated package version fallback')
+
+
+def desktop_launch_context():
+    from unittest.mock import patch
+    import desktop_relay
+    with tempfile.TemporaryDirectory(prefix='cockdex-launch-context-') as folder:
+        root = Path(folder)
+        engine = root / 'codex.exe'
+        engine.write_bytes(b'fixture-core')
+        with patch.object(desktop_relay, 'resolve_parent_engine', return_value=engine), \
+             patch.object(desktop_relay, 'load_plan', side_effect=RelayError('Not reviewed')), \
+             patch.object(desktop_relay.subprocess, 'call', return_value=0) as direct, \
+             patch.object(desktop_relay, 'run_relay') as run:
+            for auxiliary in (['app-server', '--listen', 'stdio://'],
+                              ['app-server', '--listen=stdio://']):
+                assert desktop_relay.main(auxiliary) == 0
+                assert direct.call_args.args[0] == [str(engine), *auxiliary]
+                assert not run.called, 'Auxiliary browser-access servers cannot take Desktop relay ownership'
+        node = root / 'cua_node' / 'bin' / 'node_repl.exe'
+        node.parent.mkdir(parents=True)
+        node.write_bytes(b'fixture-node')
+        home = root / 'Codex home'
+        home.mkdir()
+        original = ['-c', 'features.code_mode_host=true', 'app-server', '--analytics-default-enabled']
+        expected = [*original,
+                    '--plugin-mcp-launch-cwd', 'unified-computer-use@openai-bundled', 'cua_repl', str(home),
+                    '--mcp-launch-cwd', 'node_repl', str(node), str(home),
+                    '--mcp-launch-cwd', 'artifact_session', str(node), str(home)]
+        assert desktop_mcp_launch_args(original, engine, home) == expected
+        assert original == ['-c', 'features.code_mode_host=true', 'app-server', '--analytics-default-enabled']
+        assert desktop_mcp_launch_args(expected, engine, home) == expected
+        explicit = [*original, '--plugin-mcp-launch-cwd', 'unified-computer-use@openai-bundled',
+                    'cua_repl', str(root / 'custom-cua'),
+                    '--mcp-launch-cwd', 'node_repl', str(root / 'custom.exe'), str(root / 'custom-home')]
+        restored = desktop_mcp_launch_args(explicit, engine, home)
+        assert restored[:len(explicit)] == explicit
+        assert restored.count('--plugin-mcp-launch-cwd') == 1
+        assert restored.count('--mcp-launch-cwd') == 2
+        assert desktop_mcp_launch_args(original, engine, 'relative-home') == original
+        plan = {'engine': str(engine), 'preserveWindowsSandboxService': False,
+                'preserveBundledMcpLaunchContext': True, 'registry': str(root / 'active.json')}
+        with patch.object(desktop_relay, 'resolve_parent_engine', return_value=engine), \
+             patch.object(desktop_relay, 'load_plan', return_value=plan), \
+             patch.dict(desktop_relay.os.environ, {'CODEX_HOME': str(home)}), \
+             patch.object(desktop_relay, 'run_relay', return_value=0) as run:
+            assert desktop_relay.main(original) == 0
+            assert run.call_args.args[0] == [str(engine), *expected]
+            assert run.call_args.kwargs['mirror'] is True
+        # A missing/unreviewed plan disables remote answers, while the same
+        # original child's bundled MCP startup context still survives.
+        no_service_change = ['-c', 'features.windows_sandbox_service=false', *original]
+        with patch.object(desktop_relay, 'resolve_parent_engine', return_value=engine), \
+             patch.object(desktop_relay, 'load_plan', side_effect=RelayError('Not reviewed')), \
+             patch.dict(desktop_relay.os.environ, {'CODEX_HOME': str(home)}), \
+             patch.object(desktop_relay, 'run_relay', return_value=0) as run:
+            assert desktop_relay.main(no_service_change) == 0
+            assert run.call_args.args[0] == [str(engine), *desktop_mcp_launch_args(no_service_change, engine, home)]
+            assert run.call_args.kwargs['mirror'] is False
+        node.unlink()
+        assert desktop_mcp_launch_args(original, engine, home) == original
+    print('PASS: public Desktop MCP launch context restored; explicit overrides preserved; no private identity injected')
 
 
 def pipe_pressure():
@@ -367,4 +472,5 @@ if __name__ == '__main__':
     http_security()
     process_fixture()
     fallback_fixture()
+    desktop_launch_context()
     pipe_pressure()

@@ -44,7 +44,7 @@ class Handler(BaseHTTPRequestHandler):
             injection = '<script>window.addEventListener("error",e=>fetch("/fixture/error",{method:"POST",body:JSON.stringify({message:e.message,stack:e.error?.stack})}));startMonitor=function(){applyView();readHash();refresh();};refresh=async()=>{window.chatShell?.update(' + json.dumps(fixture) + ');};</script>'
             html = (APP/'index.html').read_text(encoding='utf-8').replace('<script src="/control.js">', injection+'<script src="/control.js">')
             return self.response(html.encode(), 'text/html; charset=utf-8')
-        if path in ('/control.js','/control.css','/chat-shell.js','/chat-shell.css','/monitor.png','/monitor.ico','/monitor.svg'):
+        if path in ('/form-fields.js','/control.js','/control.css','/chat-shell.js','/chat-shell.css','/monitor.png','/monitor.ico','/monitor.svg'):
             mime = 'application/javascript' if path.endswith('.js') else 'text/css' if path.endswith('.css') else 'image/png' if path.endswith('.png') else 'image/svg+xml' if path.endswith('.svg') else 'image/x-icon'
             return self.response((APP/path[1:]).read_bytes(),mime)
         if path == '/api/control/status': return self.response({'local':True,'authenticated':True,'csrf':'fixture'})
@@ -81,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
 
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
-window=webview.create_window('Codex Cockpit - UI fixture',f'http://127.0.0.1:{server.server_port}/',width=1280,height=880,zoomable=True,on_top=True)
+window=webview.create_window('Cockdex - UI fixture',f'http://127.0.0.1:{server.server_port}/',width=1280,height=880,zoomable=True,on_top=True)
 def loaded():
     report.update(status='ready',port=server.server_port);save()
     def sequence():

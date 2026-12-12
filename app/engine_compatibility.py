@@ -1,0 +1,211 @@
+"""Model-free compatibility checks for OS-resolved bundled Codex upgrades."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+CONTRACT_VERSION = 1
+CONTRACT_FILES = {
+    'ServerRequest.json': 'incoming', 'ServerNotification.json': 'incoming',
+    'v1/InitializeParams.json': 'outgoing',
+    'v2/TurnStartParams.json': 'outgoing', 'v2/TurnSteerParams.json': 'outgoing',
+    'v2/ThreadReadParams.json': 'outgoing', 'v2/ThreadResumeParams.json': 'outgoing',
+    'v2/ThreadTurnsListParams.json': 'outgoing',
+    'CommandExecutionRequestApprovalResponse.json': 'outgoing',
+    'FileChangeRequestApprovalResponse.json': 'outgoing',
+    'PermissionsRequestApprovalResponse.json': 'outgoing',
+    'ToolRequestUserInputResponse.json': 'outgoing',
+    'McpServerElicitationRequestResponse.json': 'outgoing',
+    'v2/TurnStartResponse.json': 'incoming', 'v2/TurnSteerResponse.json': 'incoming',
+    'v2/ThreadReadResponse.json': 'incoming', 'v2/ThreadResumeResponse.json': 'incoming',
+    'v2/ThreadTurnsListResponse.json': 'incoming',
+}
+# Relay observes these native requests/notifications. Unrelated new API methods
+# do not invalidate this integration; unknown traffic remains byte-transparent.
+METHODS = {
+    'ServerRequest.json': {'item/commandExecution/requestApproval', 'item/fileChange/requestApproval',
+        'item/tool/requestUserInput', 'mcpServer/elicitation/request', 'item/permissions/requestApproval'},
+    'ServerNotification.json': {'item/started', 'item/completed', 'turn/started', 'turn/completed',
+                              'serverRequest/resolved', 'thread/started'},
+}
+
+
+class CompatibilityError(Exception):
+    pass
+
+
+def normalized(value):
+    if isinstance(value, dict):
+        return {key: normalized(item) for key, item in value.items()
+                if key not in {'description', 'title', '$schema', 'examples', 'default', 'deprecated'}}
+    if isinstance(value, list):
+        return [normalized(item) for item in value]
+    return value
+
+
+def contract_document(folder, filename):
+    path = Path(folder) / filename
+    if path.stat().st_size > 16 * 1024 * 1024:
+        raise CompatibilityError('Protocol schema exceeds the supported size')
+    document = normalized(json.loads(path.read_text(encoding='utf-8')))
+    if not isinstance(document, dict):
+        raise CompatibilityError('Protocol schema must be an object')
+    if filename in METHODS:
+        branches = document.get('oneOf', [])
+        selected = [row for row in branches if set(row.get('properties', {}).get('method', {}).get('enum', [])) & METHODS[filename]]
+        found = {method for row in selected for method in row['properties']['method']['enum']}
+        if not METHODS[filename] <= found:
+            raise CompatibilityError('A required native protocol method is missing')
+        document['oneOf'] = selected
+    definitions = document.pop('definitions', {})
+    if not isinstance(definitions, dict):
+        raise CompatibilityError('Protocol definitions must be an object')
+    used = {}
+    def references(value):
+        if isinstance(value, dict):
+            ref = value.get('$ref', '')
+            if ref.startswith('#/definitions/'):
+                name = ref.removeprefix('#/definitions/')
+                if name not in used:
+                    if name not in definitions:
+                        raise CompatibilityError('Protocol schema reference is missing')
+                    used[name] = definitions[name]
+                    references(used[name])
+            for item in value.values(): references(item)
+        elif isinstance(value, list):
+            for item in value: references(item)
+    references(document)
+    return {**document, 'definitions': used}
+
+
+def validate_schema(expected, actual, direction):
+    """Allow additive optional fields, without assuming breaking changes are safe."""
+    old_definitions, new_definitions = expected.get('definitions', {}), actual.get('definitions', {})
+    seen = set()
+    def check(old, new):
+        if not isinstance(old, dict) or not isinstance(new, dict):
+            if old != new: raise CompatibilityError('Protocol value changed')
+            return
+        if '$ref' in old:
+            ref = old['$ref']
+            if new.get('$ref') != ref: raise CompatibilityError('Protocol reference changed')
+            name = ref.removeprefix('#/definitions/')
+            if name not in old_definitions or name not in new_definitions:
+                raise CompatibilityError('Protocol definition is missing')
+            if name not in seen:
+                seen.add(name)
+                check(old_definitions[name], new_definitions[name])
+            return
+        old_required, new_required = set(old.get('required', [])), set(new.get('required', []))
+        if ((direction == 'outgoing' and not new_required <= old_required)
+                or (direction == 'incoming' and not old_required <= new_required)):
+            raise CompatibilityError('Required protocol fields changed')
+        old_props, new_props = old.get('properties', {}), new.get('properties', {})
+        for key, value in old_props.items():
+            if key not in new_props: raise CompatibilityError('Protocol field was removed')
+            check(value, new_props[key])
+        for key in ('oneOf', 'anyOf', 'allOf'):
+            if key not in old and key not in new: continue
+            old_branches, new_branches = old.get(key, []), new.get(key, [])
+            source, targets = (old_branches, new_branches) if direction == 'outgoing' else (new_branches, old_branches)
+            for branch in source:
+                matched = False
+                for target in targets:
+                    saved = set(seen)
+                    try:
+                        check(branch, target) if direction == 'outgoing' else check(target, branch)
+                        matched = True
+                        break
+                    except CompatibilityError:
+                        seen.clear(); seen.update(saved)
+                if not matched: raise CompatibilityError('Protocol union changed incompatibly')
+        ignored = {'definitions', 'required', 'properties', 'oneOf', 'anyOf', 'allOf'}
+        if {key: value for key, value in old.items() if key not in ignored} != {
+                key: value for key, value in new.items() if key not in ignored}:
+            raise CompatibilityError('Protocol type or constraint changed')
+    check(expected, actual)
+
+
+def probe_metadata(engine, environment, timeout=10):
+    command = [str(engine), '-c', 'features.windows_sandbox_service=true', 'app-server']
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, env=environment, creationflags=0x08000000 if os.name == 'nt' else 0)
+    messages = queue.Queue()
+    def read():
+        try:
+            for line in iter(lambda: process.stdout.readline(4 * 1024 * 1024 + 1), b''):
+                if len(line) > 4 * 1024 * 1024: break
+                messages.put(json.loads(line))
+        except (ValueError, OSError): pass
+        finally: messages.put(None)
+    reader = threading.Thread(target=read, daemon=True); reader.start()
+    deadline = time.monotonic() + timeout
+    def send(value):
+        process.stdin.write(json.dumps(value).encode() + b'\n'); process.stdin.flush()
+    def reply(number):
+        while time.monotonic() < deadline:
+            try: value = messages.get(timeout=max(.01, deadline-time.monotonic()))
+            except queue.Empty: break
+            if value is None: break
+            if not isinstance(value, dict):
+                raise CompatibilityError('Bundled engine metadata is malformed')
+            if value.get('id') == number:
+                if 'error' in value: raise CompatibilityError('Bundled engine rejected a required metadata method')
+                result = value.get('result', {})
+                if not isinstance(result, dict): raise CompatibilityError('Bundled engine metadata result is malformed')
+                return result
+        raise CompatibilityError('Bundled engine compatibility probe timed out')
+    try:
+        send({'id': 1, 'method': 'initialize', 'params': {
+            'clientInfo': {'name': 'cockdex-update-compatibility', 'version': '1'},
+            'capabilities': {'experimentalApi': True}}})
+        if not reply(1).get('userAgent'): raise CompatibilityError('Bundled engine initialization changed')
+        send({'method': 'initialized'})
+        send({'id': 2, 'method': 'thread/loaded/list', 'params': {}})
+        if reply(2).get('data') != []: raise CompatibilityError('Compatibility probe was not isolated')
+        send({'id': 3, 'method': 'windowsSandbox/readiness'})
+        if reply(3).get('status') != 'ready': raise CompatibilityError('Windows sandbox service is not ready')
+        process.stdin.close(); process.wait(timeout=3)
+        if process.returncode != 0: raise CompatibilityError('Bundled engine metadata probe failed')
+    finally:
+        if process.poll() is None: process.kill(); process.wait(timeout=3)
+        process.stdout.close()
+
+
+def verify_bundled_upgrade(engine, contract_path=None):
+    """Called only after Desktop's OS-assigned package resolver supplied engine."""
+    engine = Path(engine)
+    contract_path = Path(contract_path) if contract_path else Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'relay-protocol-contract.json'
+    baseline = json.loads(contract_path.read_text(encoding='utf-8'))
+    if not isinstance(baseline, dict) or baseline.get('version') != CONTRACT_VERSION:
+        raise CompatibilityError('Unsupported bundled protocol contract')
+    with engine.open('rb') as source: digest = hashlib.file_digest(source, 'sha256').hexdigest()
+    with tempfile.TemporaryDirectory(prefix='cockdex-engine-check-') as temporary:
+        folder = Path(temporary)
+        env = os.environ.copy()
+        env['CODEX_HOME'] = str(folder / 'home'); Path(env['CODEX_HOME']).mkdir()
+        env.pop('CODEX_WINDOWS_REGISTERED_CORE', None)
+        env.pop('CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY', None)
+        schemas = folder / 'schemas'
+        result = subprocess.run([str(engine), 'app-server', 'generate-json-schema', '--experimental', '--out', str(schemas)],
+            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=12, creationflags=0x08000000 if os.name == 'nt' else 0)
+        if result.returncode: raise CompatibilityError('Bundled engine cannot generate its protocol schema')
+        for filename, direction in CONTRACT_FILES.items():
+            validate_schema(baseline['documents'][filename], contract_document(schemas, filename), direction)
+        # Sandbox setup belongs to the actual user's Codex home. Probe it in a
+        # fresh metadata-only server; never copy auth or invoke sandbox/setup.
+        metadata_env = env.copy()
+        metadata_env['CODEX_HOME'] = os.environ.get('CODEX_HOME') or str(Path.home() / '.codex')
+        probe_metadata(engine, metadata_env)
+    with engine.open('rb') as source:
+        if hashlib.file_digest(source, 'sha256').hexdigest() != digest:
+            raise CompatibilityError('Bundled engine changed during compatibility checks')
+    return {'engine': str(engine), 'engineSha256': digest, 'protocolContractVersion': CONTRACT_VERSION,
+            'schemaCompatible': True, 'isolatedInitialize': True, 'sandboxReady': True, 'modelCalls': 0}

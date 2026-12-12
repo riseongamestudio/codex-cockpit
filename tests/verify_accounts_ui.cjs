@@ -71,4 +71,53 @@ function changes(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.do
   assert.deepEqual(w.settings,settings);assert.equal(w.localStorage.getItem('codex-monitor'),JSON.stringify(settings));
  }finally{dom.window.close();}
 }
-console.log('PASS accounts: table/list/cards; quota/auth/name sort; five combined persisted filters; clear/search preservation; missing choices; quota availability; fresh auth; independent task settings; stable keyed nodes/focus; zero unchanged DOM writes.');
+{
+ const {dom,w,data,render,view}=setup();
+ try{
+  const account=data.accounts.find(a=>a.key==='a');
+  for(const mode of ['table','list','cards']){
+   render();view(mode);
+   for(const [weekly,hourly,green,blocked]of [[1,100,7,93],[1,84,7,77],[0,84,0,84],[100/7,100,100,0],[2,10,10,0],[0.5,20,3.5,16.5],[0,0,0,0]]){
+    Object.assign(account,{weekly_percentage:weekly,hourly_percentage:hourly});render();
+    const container=w.document.querySelector(mode==='table'?'tbody':'.accounts-items');
+    const fill=container.querySelector('[data-account-key="a"] .account-hourly .quota-fill');
+    const total=Number(fill.style.getPropertyValue('--quota')),stop=Number(fill.style.getPropertyValue('--usable-percent'));
+    assert.equal(total,hourly);assert(Math.abs(total*stop/100-green)<1e-8,`${mode}: green width relative to full track`);
+    assert(Math.abs(total-total*stop/100-blocked)<1e-8,`${mode}: excess plus green equals 5h remaining`);
+    assert(fill.classList.contains('quota-hourly'));
+    const weeklyFill=container.querySelector('[data-account-key="a"] .account-weekly .quota-fill');
+    assert(!weeklyFill.classList.contains('quota-hourly'),'weekly meter keeps its original color');
+   }
+   Object.assign(account,{weekly_percentage:null,hourly_percentage:80});render();
+   assert(w.document.querySelector(mode==='table'?'tbody':'.accounts-items').querySelector('[data-account-key="a"] .account-hourly .quota-fill').classList.contains('quota-unknown'));
+  }
+ }finally{dom.window.close();}
+}
+{
+ const {dom,w,data,render,view,change,order}=setup();
+ try{
+  const account=data.accounts.find(a=>a.key==='a');
+  for(const mode of ['table','list','cards']){
+   view(mode);
+   for(const [weekly,effective]of [[1,7],[100,700],[0,0],[0.5,3.5]]){
+    Object.assign(account,{hourly_window_present:false,weekly_window_present:true,hourly_percentage:90,weekly_percentage:weekly});render();
+    const container=w.document.querySelector(mode==='table'?'tbody':'.accounts-items'),cell=container.querySelector('[data-account-key="a"] .account-hourly'),fill=cell.querySelector('.quota-fill');
+    assert(cell.textContent.includes(effective.toLocaleString('vi-VN')+'% quy đổi'),`${mode}: explicit converted amount, including >100%`);
+    assert(fill.classList.contains('quota-converted'));assert.equal(Number(fill.style.getPropertyValue('--quota')),weekly,'converted track uses full weekly-equivalent capacity');
+    assert(cell.title.includes('Không có cửa sổ 5h'));
+    assert.equal(changes(w,render).length,0,'converted rows retain stable DOM');
+   }
+   Object.assign(account,{hourly_window_present:undefined,hourly_percentage:null,weekly_percentage:100});render();
+   let cell=w.document.querySelector(mode==='table'?'tbody':'.accounts-items').querySelector('[data-account-key="a"] .account-hourly');
+   assert(!cell.textContent.includes('quy đổi')&&cell.textContent.includes('—'),'unknown window is not fabricated');
+   Object.assign(account,{hourly_window_present:false,weekly_percentage:null});render();
+   cell=w.document.querySelector(mode==='table'?'tbody':'.accounts-items').querySelector('[data-account-key="a"] .account-hourly');
+   assert(cell.querySelector('.quota-fill').classList.contains('quota-unknown'));
+   assert(!cell.textContent.includes('700'));
+  }
+  Object.assign(account,{hourly_window_present:false,weekly_percentage:100});render();view('table');change('sort','hourly');
+  assert.equal(order().at(-1),'g','unknown allowance sorts after the known equivalent amount');
+  assert(order().indexOf('a')>order().indexOf('b'),'700 equivalent sorts above a genuine 80% window');
+ }finally{dom.window.close();}
+}
+console.log('PASS accounts: genuine weekly-limited segments, explicit weekly-only equivalents up to700%, unknown metadata, table/list/cards, stable keyed rendering and filters.');

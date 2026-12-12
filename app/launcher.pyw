@@ -1,15 +1,15 @@
-"""Codex Cockpit: native Windows window hosting WebView2, never a browser tab."""
+"""Cockdex: native Windows window hosting WebView2, never a browser tab."""
 import ctypes
-import base64
 import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
+import multiprocessing
 from pathlib import Path
+from queue import Empty, Queue
 from urllib.parse import urlsplit, parse_qs, urlencode
 import socket
 import secrets
-import platform
 import subprocess
 import sys
 import threading
@@ -19,9 +19,9 @@ import urllib.request
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+from app_paths import app_data, migrate_app_data
 URL = "http://127.0.0.1:8765/"
-APP_DATA = Path(os.environ.get("LOCALAPPDATA", str(HERE))) / "CodexPoolMonitor"
-BOUNDS = APP_DATA / "window.json"
+APP_DATA = app_data()
 
 
 def listening():
@@ -33,7 +33,10 @@ def listening():
 def healthy():
     try:
         with urllib.request.urlopen(URL, timeout=2) as response:
-            return response.status == 200 and b"<title>Codex Cockpit</title>" in response.read(1024)
+            if response.status != 200:
+                return False
+            header = response.read(1024)
+            return b"<title>Cockdex</title>" in header or b"<title>Codex Cockpit</title>" in header
     except (OSError, ValueError):
         return False
 
@@ -58,16 +61,26 @@ def start_server():
         if healthy():
             return
         time.sleep(0.15)
-    raise RuntimeError("Cockpit chưa khởi động được. Hãy mở lại ứng dụng.")
+    raise RuntimeError("Cockdex chưa khởi động được. Hãy mở lại ứng dụng.")
 
 
 def launch_url():
     if len(sys.argv) > 1:
         uri = urlsplit(sys.argv[1])
-        if uri.scheme == 'codexpoolmonitor' and uri.netloc == 'settings':
-            query = parse_qs(uri.query, max_num_fields=1)
-            return URL + '#settings=pet' if query.get('section') == ['pet'] else URL
-        if uri.scheme == 'codexpoolmonitor' and uri.netloc == 'request':
+        if uri.scheme in {'cockdex', 'codexpoolmonitor'} and uri.netloc == 'settings':
+            try:
+                query = parse_qs(uri.query, max_num_fields=2)
+            except ValueError:
+                return URL
+            section = query.get('section', [''])[0]
+            if section not in {'pet', 'pair'}:
+                return URL
+            target = {'settings': section}
+            request = query.get('request', [''])[0]
+            if section == 'pair' and len(request) == 64 and all(char in '0123456789abcdef' for char in request):
+                target['pair_request'] = request
+            return URL + '#' + urlencode(target)
+        if uri.scheme in {'cockdex', 'codexpoolmonitor'} and uri.netloc == 'request':
             query = parse_qs(uri.query, max_num_fields=3)
             thread = query.get('thread', [''])[0]
             import uuid
@@ -86,13 +99,15 @@ def register_protocol():
     runner = Path(sys.executable)
     if not getattr(sys, 'frozen', False) and runner.name.lower() == 'python.exe':
         runner = runner.with_name('pythonw.exe')
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r'Software\Classes\codexpoolmonitor') as key:
-        winreg.SetValueEx(key, '', 0, winreg.REG_SZ, 'URL:Codex Cockpit')
-        winreg.SetValueEx(key, 'URL Protocol', 0, winreg.REG_SZ, '')
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r'Software\Classes\codexpoolmonitor\shell\open\command') as key:
-        command = ('"' + str(runner) + '" "%1"' if getattr(sys, 'frozen', False)
-                   else '"' + str(runner) + '" "' + str(HERE / 'launcher.pyw') + '" "%1"')
-        winreg.SetValueEx(key, '', 0, winreg.REG_SZ, command)
+    command = ('"' + str(runner) + '" "%1"' if getattr(sys, 'frozen', False)
+               else '"' + str(runner) + '" "' + str(HERE / 'launcher.pyw') + '" "%1"')
+    # Keep already-delivered legacy notifications actionable during the upgrade.
+    for scheme in ('cockdex', 'codexpoolmonitor'):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, 'Software\\Classes\\' + scheme) as key:
+            winreg.SetValueEx(key, '', 0, winreg.REG_SZ, 'URL:Cockdex')
+            winreg.SetValueEx(key, 'URL Protocol', 0, winreg.REG_SZ, '')
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, 'Software\\Classes\\' + scheme + '\\shell\\open\\command') as key:
+            winreg.SetValueEx(key, '', 0, winreg.REG_SZ, command)
 
 
 def desktop_pet(resume=False):
@@ -140,122 +155,173 @@ def desktop_request(route, body):
     return call(route, body, auth['csrf'])
 
 
-class NativeFolderPicker:
-    """One explicit native chooser; no paths or commands accepted from JS."""
+def notification_tap():
+    """Only a current backend-issued toast token can perform a quick choice."""
+    if len(sys.argv) != 2:
+        return None
+    uri = urlsplit(sys.argv[1])
+    if uri.scheme != 'cockdex' or uri.netloc != 'respond':
+        return None
+    query = parse_qs(uri.query, max_num_fields=1, keep_blank_values=True)
+    token = query.get('token', [''])[0]
+    if (uri.path not in ('', '/') or uri.fragment or set(query) != {'token'} or len(query['token']) != 1
+            or not 32 <= len(token) <= 128 or any(not (char.isascii() and (char.isalnum() or char in '_-')) for char in token)):
+        raise ValueError('Nút thông báo không hợp lệ.')
+    return desktop_request('notification/respond', {'token': token})
+
+
+class DesktopWindow:
+    """Manage the optional renderer without tying it to the backend or tray."""
+
     def __init__(self):
-        self._window = None
-        self._picking = threading.Lock()
+        self.process = self.connection = self.closing = None
+        self.context = multiprocessing.get_context('spawn')
+        from desktop import NativeLoadingWindow
+        self.opening = NativeLoadingWindow()
+        self.started_at = None
 
-    def pick_folder(self):
-        window = self._window
-        if window is None:
-            raise RuntimeError('Cửa sổ chưa sẵn sàng.')
-        current = urlsplit(window.get_current_url() or '')
-        expected = urlsplit(URL)
-        if (current.scheme, current.netloc, current.path) != (expected.scheme, expected.netloc, expected.path):
-            raise RuntimeError('Chỉ chọn thư mục từ ứng dụng trên máy tính.')
-        if not self._picking.acquire(blocking=False):
-            return None
-        try:
-            import webview
-            chosen = window.create_file_dialog(webview.FileDialog.FOLDER, allow_multiple=False)
-            if not chosen:
-                return None
-            folder = Path(chosen[0]).resolve(strict=True)
-            if not folder.is_dir():
-                raise RuntimeError('Thư mục không tồn tại.')
-            return {'cwd': str(folder)}
-        finally:
-            self._picking.release()
+    def acknowledge_open(self):
+        if self.process is None or not self.process.is_alive():
+            self.opening.start()
 
-
-def open_window():
-    global DESKTOP_TRAY, EXIT_REQUESTED
-    # Dependencies are local to this app; do not alter the user's Python environment.
-    sys.path.insert(0, str(HERE / "runtime"))
-    import webview
-
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CodexPoolMonitor.Desktop")
-    options = dict(width=1280, height=820, min_size=(760, 540))
-    try:
-        saved = json.loads(BOUNDS.read_text(encoding="utf-8"))
-        options["width"] = max(760, min(2560, int(saved["width"])))
-        options["height"] = max(540, min(1600, int(saved["height"])))
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    window = None
-    def show_window():
-        if window:
-            window.restore()
-            window.show()
-    def show_pet():
-        desktop_request('pet', {'enabled': True, 'show': True})
-    def exit_app():
-        global EXIT_REQUESTED
-        if EXIT_REQUESTED:
-            return
-        try:
-            try:
-                desktop_request('desktop/shutdown', {'force': False})
-            except urllib.error.HTTPError as error:
-                if error.code != 409:
-                    raise
-                choice = ctypes.windll.user32.MessageBoxW(None,
-                    'Có tác vụ hoặc câu hỏi đang chờ. Thoát sẽ dừng các tác vụ do Cockpit quản lý.\n\nBạn muốn thoát?',
-                    'Codex Cockpit', 0x24)
-                if choice != 6:
-                    return
-                desktop_request('desktop/shutdown', {'force': True})
-            EXIT_REQUESTED = True
-            if window:
-                window.destroy()
-        except Exception:
-            logging.exception('Could not exit Cockpit')
-            ctypes.windll.user32.MessageBoxW(None, 'Chưa thoát được ứng dụng. Hãy thử lại từ menu tray.', 'Codex Cockpit', 0x10)
-    try:
-        from desktop import NativeTray
-        DESKTOP_TRAY = NativeTray(HERE / 'monitor.ico', show_window, show_pet, exit_app)
-        tray_ready = DESKTOP_TRAY.start()
-    except Exception:
-        logging.exception('Could not start system tray')
-        tray_ready = False
-    folder_picker = NativeFolderPicker()
-    window = webview.create_window(
-        "Codex Cockpit", launch_url(), **options,
-        # Native zoom avoids pywebview's blocking wheel/touch interception.
-        background_color="#202020", text_select=True, zoomable=True,
-        hidden='--background' in sys.argv[1:] and tray_ready,
-        js_api=folder_picker,
-    )
-    folder_picker._window = window
-    if WINDOW_GATE:
-        WINDOW_GATE.window = window
-
-    def save_bounds():
-        try:
-            BOUNDS.write_text(json.dumps({"width": window.width, "height": window.height}), encoding="utf-8")
-        except (OSError, TypeError):
-            logging.exception("Could not save window size")
-
-    window.events.closing += save_bounds
-    def close_to_tray():
-        if not EXIT_REQUESTED and DESKTOP_TRAY and DESKTOP_TRAY.available:
-            window.hide()
+    def poll_shown(self):
+        if self.connection is None:
             return False
-    window.events.closing += close_to_tray
-    webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
-    webview.start(
-        gui="edgechromium", debug=False, private_mode=False,
-        user_agent="CodexCockpit/0.1.5 CodexCockpitDevice/" + base64.urlsafe_b64encode(platform.node().encode("utf-8")).decode("ascii").rstrip("="),
-        storage_path=str(APP_DATA / "WebView2"), icon=str(HERE / "monitor.ico"),
-    )
+        try:
+            if self.connection.poll() and self.connection.recv() == {'event': 'shown'}:
+                self.opening.close()
+                if self.started_at is not None:
+                    logging.info('Window visible in %.0f ms', (time.monotonic()-self.started_at)*1000)
+                return True
+        except (OSError, EOFError):
+            self.opening.close()
+        return False
+
+    def show(self, url):
+        if self.process is not None:
+            if self.process.is_alive() and not self.closing.is_set():
+                try:
+                    self.connection.send(url)
+                    return False
+                except (EOFError, OSError):
+                    pass
+            self.close()
+        from desktop import native_window
+        self.started_at = time.monotonic()
+        self.opening.start()
+        connection, child = self.context.Pipe()
+        closing = self.context.Event()
+        process = self.context.Process(target=native_window, args=(url, APP_DATA, HERE, child, closing),
+                                       name='CockpitWebView', daemon=True)
+        try:
+            process.start()
+        except Exception:
+            self.opening.close()
+            connection.close()
+            raise
+        finally:
+            child.close()
+        self.process, self.connection, self.closing = process, connection, closing
+        return True
+
+    def close(self):
+        self.opening.close()
+        process = self.process
+        if process is None:
+            return
+        if process.is_alive() and not self.closing.is_set():
+            try:
+                self.connection.send(None)
+            except (EOFError, OSError):
+                pass
+        process.join(4)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+        self.connection.close()
+        process.close()
+        self.process = self.connection = self.closing = None
+
+
+def exit_cockpit():
+    try:
+        desktop_request('desktop/shutdown', {'force': False})
+    except urllib.error.HTTPError as error:
+        if error.code != 409:
+            raise
+        choice = ctypes.windll.user32.MessageBoxW(None,
+            'Có tác vụ hoặc câu hỏi đang chờ. Thoát sẽ dừng các tác vụ do Cockdex quản lý.\n\nBạn muốn thoát?',
+            'Cockdex', 0x24)
+        if choice != 6:
+            return False
+        desktop_request('desktop/shutdown', {'force': True})
+    except urllib.error.URLError:
+        if listening():
+            raise
+        return True
+    return True
+
+
+def run_desktop(actions, initial_url, background):
+    from desktop import NativeTray, native_window
+
+    tray = None
+    def request_show():
+        tray.set_tooltip('Cockdex · Đang mở…')
+        renderer.acknowledge_open()
+        actions.put(('show', URL))
+    def request_exit():
+        tray.hide_icon()
+        actions.put(('exit', None))
+    tray = NativeTray(HERE / 'monitor.ico', request_show,
+                     lambda: actions.put(('pet', None)), request_exit)
+    renderer = DesktopWindow()
+    try:
+        if not tray.start():
+            # Keep a way to open the application if Explorer has no tray.
+            desktop_pet(resume=True)
+            native_window(initial_url, APP_DATA, HERE)
+            return
+        if not background:
+            actions.put(('show', initial_url))
+        while True:
+            if renderer.poll_shown():
+                tray.set_tooltip('Cockdex')
+            if renderer.process is not None and not renderer.process.is_alive():
+                if renderer.process.exitcode:
+                    logging.warning('Cockdex window exited with code %s', renderer.process.exitcode)
+                renderer.close()
+                desktop_pet(resume=False)
+            try:
+                action, value = actions.get(timeout=.25 if renderer.process is not None else None)
+            except Empty:
+                continue
+            try:
+                if action == 'show':
+                    if renderer.show(value):
+                        desktop_pet(resume=True)
+                    else:
+                        tray.set_tooltip('Cockdex')
+                elif action == 'pet':
+                    desktop_request('pet', {'enabled': True, 'show': True})
+                elif action == 'exit':
+                    if exit_cockpit():
+                        return
+                    tray.restore_icon()
+            except Exception as error:
+                tray.restore_icon()
+                tray.set_tooltip('Cockdex')
+                logging.exception('Desktop action failed')
+                ctypes.windll.user32.MessageBoxW(None, str(error), 'Cockdex', 0x10)
+    finally:
+        renderer.close()
+        tray.close()
 
 
 class WindowGate:
-    """One native renderer per user; later launches activate the existing window."""
-    def __init__(self):
+    """One tray owner per user; later launches ask it to open the window."""
+    def __init__(self, activate):
         from multiprocessing.connection import Client, Listener
-        self.window = None
         self.handle = None
         self.listener = None
         self.kernel = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -263,12 +329,13 @@ class WindowGate:
         self.kernel.CreateMutexW.restype = ctypes.c_void_p
         self.kernel.CloseHandle.argtypes = [ctypes.c_void_p]
         ctypes.set_last_error(0)
-        self.handle = self.kernel.CreateMutexW(None, False, 'Local\\CodexPoolMonitor.NativeWindow')
+        # Keep one canonical IPC identity across Cockdex launches and upgrades.
+        self.handle = self.kernel.CreateMutexW(None, False, 'Local\\Cockdex.NativeWindow')
         if not self.handle:
-            raise OSError('Không tạo được khoá cửa sổ Cockpit')
+            raise OSError('Không tạo được khoá cửa sổ Cockdex')
         existed = ctypes.get_last_error() == 183
         key_file = APP_DATA / 'window-ipc.key'
-        pipe = r'\\.\pipe\CodexPoolMonitor.NativeWindow'
+        pipe = r'\\.\pipe\Cockdex.NativeWindow'
         if existed:
             self.primary = False
             for _ in range(30):
@@ -279,7 +346,7 @@ class WindowGate:
                     return
                 except (OSError, EOFError):
                     time.sleep(.1)
-            logging.warning('Existing Monitor window did not answer activation')
+            logging.warning('Existing Cockdex window did not answer activation')
             return
         self.primary = True
         # Exclusive native-instance mutex makes replacing this per-launch key safe.
@@ -295,16 +362,7 @@ class WindowGate:
                         url = client.recv()
                     if not isinstance(url, str) or len(url) > 1000 or not url.startswith(URL):
                         continue
-                    for _ in range(100):
-                        if self.window:
-                            break
-                        time.sleep(.05)
-                    if self.window:
-                        fragment = urlsplit(url).fragment
-                        if fragment:
-                            self.window.evaluate_js('location.hash = ' + json.dumps(fragment))
-                        self.window.restore()
-                        self.window.show()
+                    activate(url)
                 except Exception:
                     if not self.listener:
                         return
@@ -321,26 +379,38 @@ class WindowGate:
             self.handle = None
 
 
-WINDOW_GATE = None
-DESKTOP_TRAY = None
-EXIT_REQUESTED = False
-
 
 def main():
-    global WINDOW_GATE
+    try:
+        if notification_tap() is not None:
+            return 0
+    except Exception:
+        ctypes.windll.user32.MessageBoxW(None,
+            'Chưa xác nhận được lựa chọn. Mở Cockdex để kiểm tra yêu cầu trước khi gửi lại.', 'Cockdex', 0x30)
+        return 1
+    from installation import migrate_desktop_integration
+    global APP_DATA
     if sys.argv[1:] == ['--pet']:
         from pet import child_main
         return child_main()
+    APP_DATA = migrate_app_data()
     APP_DATA.mkdir(parents=True, exist_ok=True)
+    if getattr(sys, 'frozen', False):
+        migrate_desktop_integration(sys.executable)
     logging.basicConfig(
         level=logging.WARNING,
         handlers=[RotatingFileHandler(APP_DATA / "launcher.log", maxBytes=100_000, backupCount=1, encoding="utf-8")],
     )
+    gate = None
+    actions = Queue()
     try:
-        WINDOW_GATE = WindowGate()
-        if not WINDOW_GATE.primary:
+        gate = WindowGate(lambda url: actions.put(('show', url)))
+        if not gate.primary:
             return 0
         register_protocol()
+        if getattr(sys, 'frozen', False):
+            from desktop import StartupPreference
+            StartupPreference(APP_DATA).ensure_default()
         try:
             from notifications import install_shortcut, register_shortcut_app_id
             runner = Path(sys.executable)
@@ -352,22 +422,19 @@ def main():
         except OSError:
             logging.exception('Could not register Monitor notification identity')
         start_server()
-        desktop_pet(resume=True)
-        open_window()
+        run_desktop(actions, launch_url(), '--background' in sys.argv[1:])
         return 0
     except Exception as error:
         logging.exception("Desktop startup failed")
         ctypes.windll.user32.MessageBoxW(
-            None, "Không mở được Codex Cockpit.\n\n" + str(error), "Codex Cockpit", 0x10,
+            None, "Không mở được Cockdex.\n\n" + str(error), "Cockdex", 0x10,
         )
         return 1
     finally:
-        if DESKTOP_TRAY:
-            DESKTOP_TRAY.close()
-        if WINDOW_GATE and WINDOW_GATE.primary:
-            desktop_pet(resume=False)
-        if WINDOW_GATE:
-            WINDOW_GATE.close()
+        if gate:
+            if gate.primary and listening():
+                desktop_pet(resume=False)
+            gate.close()
 
 
 if __name__ == "__main__":

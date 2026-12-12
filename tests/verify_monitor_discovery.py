@@ -12,6 +12,8 @@ from unittest.mock import patch
 import uuid
 
 source = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "app" / "discovery.py"
+sys.path.insert(0, str(source.parent))
+from network import ServerBindings
 spec = importlib.util.spec_from_file_location("cockpit_discovery_test", source)
 discovery = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(discovery)
@@ -24,6 +26,11 @@ with tempfile.TemporaryDirectory() as temporary:
     file.write_text(original, encoding="utf-8")
     assert discovery.stable_server_id(folder) == identity
     assert file.read_text(encoding="utf-8") == original
+    # Tailscale Serve may own the raw tailnet socket but route only its DNS Host.
+    # An interface that failed binding must not be advertised as a direct origin.
+    bound = discovery.connection_info(8765, ['pc.tailabcd.ts.net:8765'], folder,
+                                     server_id=identity, addresses=['192.168.0.10'])
+    assert bound['origins'] == ['http://192.168.0.10:8765', 'http://pc.tailabcd.ts.net:8765']
     with patch.object(discovery, "get_private_ipv4s", return_value=["192.168.0.10", "100.64.0.12"]):
         info = discovery.connection_info(8765, ["pc.tailabcd.ts.net:8765", "pc.tailabcd.ts.net:443",
                                                "http://pc.tailabcd.ts.net:8080", "https://evil.com",
@@ -128,4 +135,25 @@ with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, {"zeroconf
     advertiser.stop()
     assert not advertiser._thread.is_alive()
 
-print("PASS discovery identity preservation, metadata allowlist, LAN/TS origins, TXT limits, lifecycle, address-change refresh and event-only failure recovery")
+class BoundFixture:
+    def __init__(self, address, _):
+        if address[0] == '100.64.0.12':
+            raise OSError('Existing Serve listener owns this interface')
+        self.server_port = address[1]
+        self.stop = threading.Event()
+    def serve_forever(self): self.stop.wait()
+    def shutdown(self): self.stop.set()
+    def server_close(self): pass
+
+interfaces = ['192.168.0.10', '100.64.0.12']
+bindings = ServerBindings(None, 8765, lambda: interfaces, factory=BoundFixture)
+bindings.refresh()
+assert bindings.addresses() == ['192.168.0.10']
+assert '100.64.0.12' in bindings.errors
+interfaces[:] = ['192.168.43.10', '100.64.0.12']
+bindings.refresh()
+assert bindings.addresses() == ['192.168.43.10'], 'Hotspot changes advertise the new bound interface only'
+bindings.close()
+assert bindings.addresses() == []
+
+print("PASS discovery identity preservation, metadata allowlist, bound LAN/Serve DNS origins, TXT limits, lifecycle, address-change refresh and event-only failure recovery")

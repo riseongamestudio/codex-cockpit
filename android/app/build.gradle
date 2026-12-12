@@ -1,18 +1,22 @@
 plugins { id 'com.android.application' }
 
+if (file('google-services.json').isFile()) apply plugin: 'com.google.gms.google-services'
+
 def signingFile = rootProject.file(System.getenv('COCKPIT_SIGNING_PROPERTIES') ?: 'signing.properties')
 def releaseProperties = new Properties()
 if (signingFile.exists()) signingFile.withInputStream { releaseProperties.load(it) }
 
 android {
-    namespace 'io.codexcockpit.app'
+    namespace 'com.riseon.cockdex'
     compileSdk 36
     defaultConfig {
-        applicationId 'io.codexcockpit.app'
+        applicationId 'com.riseon.cockdex'
         minSdk 26
         targetSdk 35
-        versionCode 6
-        versionName '0.1.5'
+        versionCode 21
+        versionName '0.1.20'
+        testInstrumentationRunner 'com.riseon.cockdex.PairingRouteInstrumentation'
+        resValue 'string', 'cockpit_version', versionName
     }
     signingConfigs {
         if (signingFile.exists()) {
@@ -34,4 +38,8 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    implementation 'com.google.firebase:firebase-messaging:26.0.1'
 }

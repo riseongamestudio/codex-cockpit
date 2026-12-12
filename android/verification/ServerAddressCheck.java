@@ -1,5 +1,5 @@
-import io.codexcockpit.app.ServerAddress;
-import io.codexcockpit.app.ConnectionProof;
+import com.riseon.cockdex.ServerAddress;
+import com.riseon.cockdex.ConnectionProof;
 
 public final class ServerAddressCheck {
     private static int checks;

@@ -18,6 +18,8 @@ parser.add_argument('--runtime-metadata', action='store_true')
 parser.add_argument('--sandbox-service-flag', action='store_true')
 parser.add_argument('--codex-home', type=Path, help='Explicit read-only host metadata probe; no config or setup writes')
 parser.add_argument('--relay-exe', type=Path, help='Exercise the frozen optional helper instead of Python transport')
+parser.add_argument('--explicit-stdio', action='store_true', help='Check auxiliary CLI passthrough without relay ownership')
+parser.add_argument('--auto-upgrade-probe', action='store_true', help='Use a missing previous engine and require automatic verified upgrade')
 args = parser.parse_args()
 if args.engine is None:
     print('SKIP: isolated real-engine smoke requires explicit --engine')
@@ -50,9 +52,27 @@ with tempfile.TemporaryDirectory(prefix='cockpit-relay-engine-smoke-') as folder
                 'engineSha256': digest, 'registry': str(folder / 'fixture-active.json'),
                 'preserveWindowsSandboxService': args.sandbox_service_flag,
                 'gates': {key: True for key in ('engine_identity', 'sandbox_service', 'cua', 'mcp_parent_binding', 'desktop_metadata')}}
+        if args.auto_upgrade_probe:
+            assert not args.explicit_stdio, 'The auxiliary browser path must not activate Relay'
+            plan.update(engine=str(folder / 'removed-previous-package' / 'codex.exe'),
+                        engineSha256='0' * 64, autoUpdateBundledEngine=True)
         (folder / 'smoke-plan.json').write_text(json.dumps(plan), encoding='utf-8')
-        command = [str(args.relay_exe.resolve(strict=True)), '--plan', str(folder / 'smoke-plan.json'),
-                   '--', *extra, 'app-server']
+        relay_command = [str(args.relay_exe.resolve(strict=True)), '--plan', str(folder / 'smoke-plan.json'), '--']
+        for probe in (['--version'], ['debug', '--help'], ['--cockdex-invalid-probe-option']):
+            options = {
+                'env': environment,
+                'stdin': subprocess.DEVNULL,
+                'capture_output': True,
+                'timeout': 10,
+                'creationflags': subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
+            }
+            direct = subprocess.run([str(engine), *probe], **options)
+            relayed = subprocess.run([*relay_command, *probe], **options)
+            assert (relayed.returncode, relayed.stdout, relayed.stderr) == (
+                direct.returncode, direct.stdout, direct.stderr
+            ), f'Frozen relay changed CLI output or exit code for {probe}: direct={direct.returncode}, relay={relayed.returncode}, error={relayed.stderr.decode(errors="replace")[:500]}'
+        assert not (folder / 'fixture-active.json').exists(), 'CLI probes started a relay sidecar'
+        command = [*relay_command, *extra, 'app-server', *(['--listen', 'stdio://'] if args.explicit_stdio else [])]
     process = subprocess.Popen(command, env=environment, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
@@ -100,8 +120,10 @@ with tempfile.TemporaryDirectory(prefix='cockpit-relay-engine-smoke-') as folder
             'capabilities': {'experimentalApi': args.runtime_metadata}}})
         initialized = reply(1)
         assert isinstance(initialized, dict) and initialized.get('userAgent')
-        if args.relay_exe:
+        if args.relay_exe and not args.explicit_stdio:
             assert (folder / 'fixture-active.json').exists(), 'Frozen relay did not activate its isolated sidecar'
+        if args.explicit_stdio:
+            assert not (folder / 'fixture-active.json').exists(), 'Auxiliary CLI must not own the approval relay'
         send({'method': 'initialized'})
         send({'id': 2, 'method': 'thread/loaded/list', 'params': {}})
         loaded = reply(2)
@@ -128,6 +150,14 @@ with tempfile.TemporaryDirectory(prefix='cockpit-relay-engine-smoke-') as folder
                   'registeredCoreEnv': False, 'sandboxServiceFlagAdded': args.sandbox_service_flag}
         report['hostMetadataProbe'] = bool(args.codex_home)
         report['frozenRelay'] = bool(args.relay_exe)
+        report['auxiliaryStdio'] = args.explicit_stdio
+        if args.auto_upgrade_probe:
+            upgraded = json.loads((folder / 'smoke-plan.json').read_text())
+            assert Path(upgraded['engine']).resolve() == engine
+            assert upgraded['engineSha256'] == digest
+            assert upgraded['validation']['automaticBundledUpgrade']['schemaCompatible'] is True
+            assert upgraded['gates'] == plan['gates']
+            report['automaticUpgradeFromRemovedPackage'] = True
         if args.relay_exe:
             with args.relay_exe.open('rb') as source:
                 report['relaySha256'] = hashlib.file_digest(source, 'sha256').hexdigest()

@@ -1,13 +1,13 @@
-# Codex Cockpit
+# Cockdex
 
-Ứng dụng Windows theo dõi hội thoại Codex, quota và tác vụ, kèm ứng dụng Android để dùng từ điện thoại. Giao diện tối, đọc chat, gửi tin, trả lời câu hỏi và duyệt yêu cầu của các chat do Cockpit quản lý.
+Ứng dụng Windows theo dõi hội thoại Codex, quota và tác vụ, kèm ứng dụng Android để dùng từ điện thoại. Giao diện tối, đọc chat, gửi tin, trả lời câu hỏi và duyệt yêu cầu của các chat do Cockdex quản lý.
 
 ## Tải về và dùng
 
-Tải hai file trong [Releases](https://github.com/riseongamestudio/codex-cockpit/releases/latest):
+Tải hai file trong [Releases](https://github.com/riseongamestudio/Cockdex/releases/latest):
 
-- **Windows:** `CodexCockpit-windows-x64.zip`. Giải nén cả thư mục, chạy `CodexCockpit.exe`; giữ `_internal` bên cạnh. Không cần cài Python.
-- **Android:** `CodexCockpit-android.apk`. Cài APK, mở ứng dụng và chọn PC được tìm thấy trong cùng Wi-Fi.
+- **Windows:** `Cockdex-windows-x64.zip`. Giải nén cả thư mục, chạy `Cockdex.exe` và giữ `_internal` bên cạnh. Các bản cũ dùng tên `CodexCockpit`.
+- **Android:** `Cockdex-android.apk` có ID `com.riseon.cockdex`. Khi chuyển từ bản mang ID cũ, ghép lại với PC một lần.
 
 Windows 10/11 x64, .NET Framework 4.8 và [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) là yêu cầu hệ thống; ứng dụng kiểm tra WebView2 khi mở. Android 8.0 trở lên dùng System WebView.
 
@@ -15,17 +15,17 @@ Windows 10/11 x64, .NET Framework 4.8 và [WebView2 Runtime](https://developer.m
 
 ## Điện thoại: LAN và Tailscale
 
-1. Mở Cockpit trên PC và điện thoại trong cùng Wi-Fi. Chọn tên PC, bấm kết nối.
-2. Điện thoại gửi yêu cầu ghép nối. Trên PC chọn **Cho phép** một lần.
+1. Mở Cockdex trên PC và điện thoại trong cùng Wi-Fi. Chọn tên PC, bấm kết nối.
+2. Điện thoại gửi yêu cầu ghép nối. Cockdex tự mở yêu cầu nếu cửa sổ PC đang hiển thị. Nút **Duyệt ghép nối** hiển thị số yêu cầu chờ. Chọn **Cho phép điện thoại này** một lần trên PC.
 3. Ứng dụng lưu danh tính PC và chứng minh kết nối, tự thử địa chỉ LAN/Tailscale đã xác thực khi đổi mạng.
 
-Dùng từ xa: cài và đăng nhập Tailscale trên PC và điện thoại, rồi chạy `Enable-Phone.cmd` trên PC. Khi kết nối từ xa lần đầu có thể nhập URL được helper hiển thị. Tailscale không chuyển tiếp mDNS nên việc tìm PC tự động hoạt động trong LAN. Sau khi ghép qua LAN, app nhớ địa chỉ Tailscale được PC cung cấp. Không cần ghép lại khi chuyển đường kết nối; phiên xác thực có thời hạn bảy ngày.
+Dùng từ xa: cài và đăng nhập Tailscale trên PC và điện thoại, rồi chạy `Enable-Phone.cmd` trên PC. Khi kết nối từ xa lần đầu có thể nhập URL được helper hiển thị. Tailscale không chuyển tiếp mDNS nên việc tìm PC tự động hoạt động trong LAN. Sau khi ghép qua LAN, app nhớ địa chỉ Tailscale được PC cung cấp. Không cần ghép lại khi chuyển đường kết nối; phiên xác thực thiết bị có thời hạn 365 ngày và có thể hủy ghép trong app.
 
-Backend mặc định nghe loopback và các interface mạng riêng, với xác thực thiết bị cho dữ liệu từ xa. Helper tạo Tailscale Serve riêng tư, không dùng public Funnel. PC và Cockpit cần tiếp tục chạy. Android không có dịch vụ push nền khi ứng dụng bị đóng.
+Backend mặc định nghe loopback và các interface mạng riêng, với xác thực thiết bị cho dữ liệu từ xa. Helper tạo Tailscale Serve riêng tư. PC và Cockdex cần tiếp tục chạy. Android nhận thông báo nền qua Firebase Cloud Messaging khi máy chủ đã có [cấu hình gửi FCM](android/README.md#build). Điện thoại kết nối qua LAN hoặc Tailscale khi bạn mở yêu cầu.
 
 ## Desktop và pet
 
-Đóng cửa sổ sẽ ẩn xuống system tray, giữ tác vụ chạy. Menu tray có **Mở Codex Cockpit**, **Hiện pet**, **Thoát**. Bật **Khởi động cùng Windows** trong Cài đặt để khởi động dưới tray khi đăng nhập; mặc định tùy chọn này tắt.
+Đóng cửa sổ sẽ ẩn xuống system tray, giữ tác vụ chạy. Menu tray có **Mở Cockdex**, **Hiện pet**, **Thoát**. **Khởi động cùng Windows** mặc định bật khi chưa có lựa chọn đã lưu; app khởi động dưới tray. Cài đặt cho phép tắt hoặc chọn mở cửa sổ khi đăng nhập.
 
 Pet nổi trên desktop: kéo để di chuyển, chọn nhân vật/kích thước, ẩn/hiện và giảm chuyển động. Thanh icon có chat nhanh và khay hoạt động; chọn một chat để mở đúng hội thoại. Trạng thái ưu tiên cần trả lời, lỗi, hoàn tất chưa đọc, đang chạy. Chuông chỉ đếm thông báo chưa đọc; các phiên đang chạy vẫn nằm trong khay hoạt động. Bong bóng báo sự kiện mới có thể bấm để mở đúng phiên. Lựa chọn nhân vật dùng lưới ảnh; menu bấm phải dùng giao diện tối gọn. Chat nhanh dùng một thư mục riêng ngoài dự án.
 
@@ -39,7 +39,7 @@ Mục **Tất cả phiên** hiển thị lưới thẻ hội thoại; tải thê
 
 Ứng dụng mở ở **Tất cả phiên**. Thẻ giữ preview hai tin gần nhất; chat đã xem có cache, tải phần mới nhất trước và nạp lịch sử cũ khi cuộn. Agent con giữ đúng ID và tên, log không có hội thoại được tách riêng; phiên probe chỉ bị loại khỏi danh sách làm việc khi đã xác minh nguồn tạo.
 
-**Chat mới** mở ngay ô nhập. Tên lấy từ tin đầu tiên; thư mục là tùy chọn, có hộp chọn thư mục Windows. Enter gửi, Shift+Enter xuống dòng; bộ gõ đang ghép chữ không gửi nhầm. Trạng thái gửi, chờ phản hồi và thực hiện công cụ hiển thị ngay trong hội thoại.
+**Chat mới** mở ngay ô nhập. Tên lấy từ tin đầu tiên; thư mục là tùy chọn, có hộp chọn thư mục Windows. Trên máy tính, Enter gửi và Shift+Enter xuống dòng; trên điện thoại, Enter xuống dòng và nút Gửi gửi tin. Bộ gõ đang ghép chữ không gửi nhầm. Trạng thái gửi, chờ phản hồi và thực hiện công cụ hiển thị ngay trong hội thoại.
 
 Tài khoản có Bảng, Danh sách, Thẻ, mật độ và sắp xếp riêng. Bộ lọc tài khoản/workspace/gói kết hợp được; trang tài khoản còn lọc đăng nhập và hạn mức. Bộ lọc hội thoại và tài khoản được lưu độc lập.
 
@@ -47,21 +47,23 @@ Pet nghỉ nhẹ khi rảnh, phản ứng một lượt khi có sự kiện. Bon
 
 ## Cập nhật và phạm vi điều khiển
 
-Cài đặt có kiểm tra phiên bản GitHub, thông báo có bản mới và tải ZIP/APK đúng nền tảng. Cập nhật thủ công: thoát Cockpit rồi thay bộ Windows; Android cài APK mới bằng cùng khóa ký, giữ dữ liệu.
+Cài đặt kiểm tra đúng phiên bản của từng nền tảng và ưu tiên bản phát hành trên GitHub Releases. APK đã ký đi kèm PC đã ghép là nguồn dự phòng khi GitHub chưa cung cấp bản Android phù hợp. Nguồn tải và phiên bản được hiển thị trước khi mở trình duyệt. Cập nhật thủ công: thoát Cockdex rồi thay bộ Windows; Android tải và mở APK mới bằng cùng khóa ký, giữ dữ liệu. Hệ điều hành vẫn yêu cầu xác nhận cài đặt.
 
-Mở một chat để Cockpit tự kiểm tra và kết nối nền; ô nhập hiện ngay khi chat hỗ trợ gửi. Không có bước bấm kết nối thủ công:
+Relay tự theo engine của Codex Desktop khi Codex cập nhật. Bản engine mới được kiểm tra giao thức và sandbox tự động, không gọi model; phiên bản tương thích được ghi nhận và tiếp tục dùng cấu hình đã duyệt. Không cần sửa đường dẫn hay hash sau mỗi lần cập nhật Codex. Nếu kiểm tra thực sự thất bại, Cockdex báo lý do và không thay tin người dùng bằng tin từ chat trung chuyển.
 
-- **Codex Desktop:** gửi nguyên văn qua kết nối app-tools đã xác minh. Bản Desktop hiện tại chưa công bố lệnh trả lời câu hỏi/duyệt qua kết nối này. Cần bridge registry từ plugin Claude–Codex Bridge hoặc endpoint do Desktop truyền trong môi trường.
-- **CLI đang chạy dùng chung daemon:** mở chat là Cockpit kết nối nền vào đúng phiên để nhận câu hỏi và yêu cầu duyệt. Không tự bật daemon hoặc bắt đầu lượt làm việc mới.
-- **CLI đã dừng:** nếu phiên không còn được ứng dụng khác giữ, Cockpit mở lại đúng ngữ cảnh để bạn tiếp tục. Mở chat không tự gửi tin hoặc chạy model.
+Mở một chat để Cockdex tự kiểm tra và kết nối nền; ô nhập hiện ngay khi chat hỗ trợ gửi. Không có bước bấm kết nối thủ công:
+
+- **Codex Desktop:** Relay chuyển tin người dùng trực tiếp và trả lời đúng yêu cầu gốc khi kết nối hoạt động. Nếu Relay đã cài nhưng mất kết nối, Cockdex báo lý do; không chuyển tin người dùng qua một chat trung gian mang danh tính khác. Xem trạng thái kiểm chứng thực tế trong `docs/validation-018.md` và `docs/active-work-2026-12-12.md`.
+- **CLI đang chạy dùng chung daemon:** mở chat là Cockdex kết nối nền vào đúng phiên để nhận câu hỏi và yêu cầu duyệt. Không tự bật daemon hoặc bắt đầu lượt làm việc mới.
+- **CLI đã dừng:** nếu phiên không còn được ứng dụng khác giữ, Cockdex mở lại đúng ngữ cảnh để bạn tiếp tục. Mở chat không tự gửi tin hoặc chạy model.
 - **CLI độc lập:** gửi tin nhắn thường vào hàng đợi; biên nhận chỉ xác nhận đã xếp hàng, không xác nhận phiên đã xử lý. Chưa có trả lời/Accept native trên đường hàng đợi.
-- **Chat tạo trong Cockpit:** gửi, trả lời câu hỏi và duyệt yêu cầu theo kết nối controller sở hữu.
+- **Chat tạo trong Cockdex:** gửi, trả lời câu hỏi và duyệt yêu cầu theo kết nối controller sở hữu.
 
 Mỗi thao tác có UUID và biên nhận lưu đĩa; mất kết nối khi gửi không gây tự gửi lại. Yêu cầu duyệt phải còn chờ và thuộc đúng chat/kết nối. Xem [giới hạn Desktop](docs/external-desktop-integration.md).
 
-Khi chưa cấu hình relay, chat Desktop hỗ trợ gửi tin; câu hỏi và yêu cầu duyệt xử lý tại Codex Desktop. Khi có relay, Cockpit nhận đúng yêu cầu gốc và chỉ gửi đáp án hoặc quyết định bạn đã chọn.
+Khi chưa cấu hình relay, chat Desktop hỗ trợ gửi tin; câu hỏi và yêu cầu duyệt xử lý tại Codex Desktop. Khi có relay, Cockdex nhận đúng yêu cầu gốc và chỉ gửi đáp án hoặc quyết định bạn đã chọn.
 
-Relay nhận yêu cầu trực tiếp từ Desktop đang ở giai đoạn thử nghiệm và mặc định tắt. Windows ZIP kèm helper trong `desktop-relay/` và [hướng dẫn kiểm tra, kích hoạt](docs/desktop-relay-stage.md). Bản phát hành không tự sửa cấu hình hay khởi động lại Codex Desktop. Khi relay đã được cấu hình và Desktop mở lại, Cockpit hiển thị câu hỏi/yêu cầu thật để bạn trả lời; mở từng chat không cần thao tác kết nối.
+Relay nhận yêu cầu trực tiếp từ Desktop đang ở giai đoạn thử nghiệm và mặc định tắt. Windows ZIP kèm helper trong `desktop-relay/` và [hướng dẫn kiểm tra, kích hoạt](docs/desktop-relay-stage.md). Bản phát hành không tự sửa cấu hình hay khởi động lại Codex Desktop. Khi relay đã được cấu hình và Desktop mở lại, Cockdex hiển thị câu hỏi/yêu cầu thật để bạn trả lời; mở từng chat không cần thao tác kết nối.
 
 ## Build và kiểm tra
 

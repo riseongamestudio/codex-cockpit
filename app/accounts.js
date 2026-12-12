@@ -57,9 +57,10 @@
  }
  function projection(account,now,index){
   const known=!!account.auth_checked_at&&now-account.auth_checked_at<=1200&&typeof account.auth_error==='boolean';
+  const weekly=account.weekly_window_present===false?null:quota(account.weekly_percentage),converted=account.hourly_window_present===false;
   return {key:String(account.key||account.account||account.header||'unknown-'+index),name:String(account.account||account.header||account.title||'Không rõ tài khoản'),
    title:String(account.title||account.header||account.account||''),workspace:String(account.workspace||''),plan:String(account.plan||''),stale:!!account.meta_stale,
-   hourly:quota(account.hourly_percentage),weekly:quota(account.weekly_percentage),hourlyReset:time(account.hourly_reset_time),weeklyReset:time(account.weekly_reset_time),
+   hourly:converted?(weekly==null?null:weekly*7):quota(account.hourly_percentage),weekly,converted,hourlyReset:time(account.hourly_reset_time),weeklyReset:time(account.weekly_reset_time),
    speed:Number.isFinite(account.speed_tps)?account.speed_tps:null,auth:known?(account.auth_error?'error':'ok'):'unknown',authTime:time(account.auth_checked_at)};
  }
  function createEntry(card){
@@ -73,7 +74,24 @@
  function updateEntry(entry,value){
   const signature=JSON.stringify(value);if(signature===entry.signature)return;entry.signature=signature;
   attr(entry.root,'data-account-key',value.key);text(entry.name,value.name);attr(entry.name,'title',value.title);text(entry.plan,[value.workspace,value.plan].filter(Boolean).join(' · ')||'Tài khoản pool');hidden(entry.stale,!value.stale);
-  for(const key of ['weekly','hourly']){const field=entry.metrics[key],amount=value[key];text(field.value,amount==null?'—':number(amount)+'%');const className='quota-fill'+(amount===0?' empty':'');if(field.fill.className!==className)field.fill.className=className;const width=String(amount??0);if(field.fill.style.getPropertyValue('--quota')!==width)field.fill.style.setProperty('--quota',width);attr(field.cell,'title','Đặt lại '+value[key+'Reset']+(key==='hourly'&&value.weekly===0&&amount>0?' · chưa dùng được vì hết tuần':''));}
+  for(const key of ['weekly','hourly']){
+   const field=entry.metrics[key],amount=value[key],hourly=key==='hourly';
+   const converted=hourly&&value.converted;
+   text(field.value,amount==null?'—':number(amount)+'%'+(converted?' quy đổi':''));
+   // 100/7 percentage points of weekly allowance correspond to 100 of 5h.
+   // The gradient stop is relative to the filled segment, not the full track.
+   const usable=amount==null||value.weekly==null?null:Math.min(amount,value.weekly*7);
+   const className='quota-fill'+(amount===0?' empty':'')+(hourly?' quota-hourly'+(value.weekly==null?' quota-unknown':'')+(converted?' quota-converted':''):'');
+   if(field.fill.className!==className)field.fill.className=className;
+   // An account without a 5h window can exceed 100% in equivalent units.
+   // Its meter uses the 700% weekly-equivalent capacity, not a clipped 5h bar.
+   for(const [name,width]of [['--quota',converted?(value.weekly??0):(amount??0)],['--usable-percent',amount>0&&usable!=null?100*usable/amount:0]])
+    if(field.fill.style.getPropertyValue(name)!==String(width))field.fill.style.setProperty(name,String(width));
+   const explanation=hourly&&amount!=null?(usable==null?' · Chưa có hạn mức tuần để quy đổi':
+    ' · Quy đổi ước tính theo tỷ lệ 1% tuần = 7% 5h: '+number(usable)+'% xanh, '+number(Math.max(0,amount-usable))+'% vượt phần tuần còn lại'):'',
+    title=(converted?'Không có cửa sổ 5h · '+(amount==null?'Chưa có hạn mức tuần để quy đổi':number(value.weekly)+'% tuần × 7 = '+number(amount)+'% 5h quy đổi')+' · Đặt lại tuần '+value.weeklyReset:'Đặt lại '+value[key+'Reset'])+explanation+(hourly&&value.weekly===0&&amount>0?' · chưa dùng được vì hết tuần':'');
+   attr(field.cell,'title',title);attr(field.fill.parentNode,'aria-label',title);
+  }
   text(entry.speedValue,value.speed==null?'—':number(value.speed)+' tok/s');const speedClass=value.speed!=null&&value.speed<15?'slow':'';if(entry.speedValue.className!==speedClass)entry.speedValue.className=speedClass;
   text(entry.pill,value.auth==='unknown'?'Chưa rõ':value.auth==='error'?'Cần đăng nhập':'Đã đăng nhập');const authClass='auth-pill'+(value.auth==='ok'?'':' '+value.auth);if(entry.pill.className!==authClass)entry.pill.className=authClass;attr(entry.pill,'title','Kiểm tra '+value.authTime);
  }

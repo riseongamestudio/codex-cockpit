@@ -30,7 +30,16 @@ if ($existing.TCP.PSObject.Properties.Name -contains [string]$port) {
     }
     if ($LASTEXITCODE -ne 0) { throw 'Tailscale Serve did not start. Review the message above.' }
 }
-$folder = Join-Path $env:LOCALAPPDATA 'CodexPoolMonitor'
+$folder = Join-Path $env:LOCALAPPDATA 'Cockdex'
+$legacyFolder = Join-Path $env:LOCALAPPDATA 'CodexPoolMonitor'
+if (Test-Path -LiteralPath $legacyFolder) {
+    if (Test-Path -LiteralPath $folder) { throw 'Both Cockdex and legacy data exist. Close Cockdex and resolve the data migration before changing remote access.' }
+    $dataParent = [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\')
+    foreach ($migrationPath in @($legacyFolder, $folder)) {
+        if ((Split-Path -Parent ([IO.Path]::GetFullPath($migrationPath))).TrimEnd('\') -ine $dataParent) { throw 'Unexpected Cockdex migration target.' }
+    }
+    Move-Item -LiteralPath $legacyFolder -Destination $folder -ErrorAction Stop
+}
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
 $file = Join-Path $folder 'remote-access.json'
 $hosts = @($authority, "${dns}:$port")
@@ -44,7 +53,7 @@ $temporary = Join-Path $folder ('remote-access.' + [Guid]::NewGuid().ToString('N
 Move-Item -LiteralPath $temporary -Destination $file -Force
 Write-Host ''
 Write-Host "Phone URL: ${scheme}://$authority/"
-Write-Host 'Restart the Cockpit backend once if it was already running.'
+Write-Host 'Restart the Cockdex backend once if it was already running.'
 Write-Host 'Install the Android APK. On the same Wi-Fi choose your PC, or enter this URL remotely.'
 Write-Host 'Request a connection on the phone, then approve it once on the PC.'
 Write-Host 'This route is private to your Tailscale network. No public Funnel was created.'

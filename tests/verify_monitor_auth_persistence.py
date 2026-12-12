@@ -19,8 +19,10 @@ with tempfile.TemporaryDirectory() as temp:
     saved = json.loads(saved_text)
     key = hashlib.sha256(token.encode()).hexdigest()
     assert token not in saved_text and pairing['code'] not in saved_text
-    assert saved == {'version': 1, 'sessions': {key: {'csrf': csrf, 'expires': auth.sessions[key]['expires']}}}
+    assert saved == {'version': 1, 'sessions': {key: {'csrf': csrf, 'expires': auth.sessions[key]['expires'],
+                                                     'paired': True, 'notification_preferences': {'questions': True, 'completions': True}}}}
     restarted = ControlAuth(folder)
+    assert restarted.is_paired(token)
     assert restarted.check(token) == csrf
     assert restarted.check(token, csrf) == csrf
     assert restarted.check(token, 'wrong') is None
@@ -54,6 +56,7 @@ with tempfile.TemporaryDirectory() as temp:
     repair = ControlAuth(folder)
     token2, csrf2 = repair.login(local=True)
     assert ControlAuth(folder).check(token2, csrf2) == csrf2
+    assert not repair.is_paired(token2)
     second, second_csrf = repair.login(local=True)
     repair.revoke(token2)
     after_revoke = ControlAuth(folder)

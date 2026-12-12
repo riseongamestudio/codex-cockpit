@@ -6,7 +6,10 @@ const now=Date.now()/1000,ids=['00000000-0000-0000-0000-000000000001','00000000-
 const base={now,accounts:[],pool_health:{},sessions:[
  {id:ids[0],title:'Alpha',project:'One',cwd:'D:/One',model:'m1',status:'running',last_activity:now-1,start:now-100,tokens:10,requests:2,errors:0},
  {id:ids[1],title:'Beta',project:'Two',cwd:'D:/Two',model:'m2',status:'idle',last_activity:now-5,start:now-200,tokens:100,requests:5,errors:3},
- {id:ids[2],title:'Desktop',project:'Two',cwd:'D:/Two',status:'running',last_activity:now,tokens:1000,desktop:true}
+ {id:ids[2],title:'Desktop',project:'Two',cwd:'D:/Two',status:'running',last_activity:now,tokens:1000,desktop:true},
+ {id:'00000000-0000-0000-0000-000000000004',title:'Desktop subagent',status:'running',last_activity:now,desktop:true,source:'subagent',parent_id:ids[2]},
+ {id:'00000000-0000-0000-0000-000000000005',title:'CLI subagent',status:'running',last_activity:now,source:'subagent',parent_id:ids[0]},
+ {id:'00000000-0000-0000-0000-000000000006',title:'Desktop side chat',status:'running',last_activity:now,desktop:true,auxiliary:true},
 ]};
 function setup(storage={}){
  const dom=new JSDOM(html,{url:'http://127.0.0.1:8765/',runScripts:'dangerously',pretendToBeVisual:true,
@@ -31,6 +34,11 @@ function setup(storage={}){
   change('group','project');assert.equal(d.querySelectorAll('#overview-collection details.group').length,2);
   change('group','none');change('status','idle');assert.deepEqual(cards().map(c=>c.dataset.session),[ids[1]]);
   change('status','all');change('source','all');assert.equal(cards().length,3);
+  change('source','desktop');
+  assert.deepEqual(cards().map(c=>c.dataset.session),[ids[2]],'Desktop source shows only native Desktop cards');
+  assert.deepEqual([...d.querySelectorAll('.chat-list-row')].map(row=>row.dataset.session),[ids[2]],'sidebar uses the same source');
+  assert.equal(JSON.parse(w.localStorage.getItem('codex-monitor-toolbar')).source,'desktop');
+  change('source','all');
   change('view','rows');assert(d.querySelector('.overview-content.rows'));assert.equal(d.getElementById('workspace').hidden,true);
   change('view','split');assert(d.querySelector('.overview-content.split #workspace'));assert.equal(d.getElementById('workspace').hidden,false);
   cards()[0].click();assert.equal(w.T.getPage(),'overview','split selection stays on overview');assert.equal(w.T.getSelected(),ids[2]);

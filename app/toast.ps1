@@ -1,7 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Payload)
 $ErrorActionPreference = 'Stop'
 $notice = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Payload)) | ConvertFrom-Json
-$appId = 'CodexPoolMonitor.Desktop'
+$appId = 'com.riseon.cockdex'
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null
 if ($notice.action -eq 'remove') {
     [Windows.UI.Notifications.ToastNotificationManager]::History.Remove([string]$notice.tag, 'monitor', $appId)
@@ -12,8 +12,18 @@ $escape = { param($value) [Security.SecurityElement]::Escape([string]$value) }
 $launch = & $escape $notice.url
 $title = & $escape $notice.title
 $body = & $escape $notice.body
+$actions = ''
+foreach ($item in @($notice.actions) | Select-Object -First 3) {
+    if ($null -eq $item -or [string]::IsNullOrWhiteSpace([string]$item.label)) { continue }
+    $target = [string]$item.url
+    if (-not ($target.StartsWith('cockdex://respond?token=') -or $target.StartsWith('cockdex://request?'))) { continue }
+    $label = & $escape $item.label
+    $argument = & $escape $target
+    $actions += "<action content=`"$label`" arguments=`"$argument`" activationType=`"protocol`"/>"
+}
+if ($actions) { $actions = "<actions>$actions</actions>" }
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-$xml.LoadXml("<toast activationType=`"protocol`" launch=`"$launch`"><visual><binding template=`"ToastGeneric`"><text>$title</text><text>$body</text></binding></visual><audio silent=`"true`"/></toast>")
+$xml.LoadXml("<toast activationType=`"protocol`" launch=`"$launch`"><visual><binding template=`"ToastGeneric`"><text>$title</text><text>$body</text></binding></visual>$actions<audio silent=`"true`"/></toast>")
 $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
 $toast.Tag = [string]$notice.tag
 $toast.Group = 'monitor'

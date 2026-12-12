@@ -1,106 +1,137 @@
-"""Launcher/tray contract via fake public window API, no native app/backend."""
+"""Native tray orchestration without launching the live backend or desktop."""
 import importlib.util
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from queue import Queue
 import sys
-import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
-ROOT = Path(__file__).resolve().parents[1]/'app'
+ROOT = Path(__file__).resolve().parents[1] / 'app'
+loader = SourceFileLoader('launcher_contract', str(ROOT / 'launcher.pyw'))
+module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(module)
 
-class Event:
-    def __init__(self):
-        self.handlers = []
-    def __iadd__(self, handler):
-        self.handlers.append(handler)
-        return self
-    def fire(self):
-        return [handler() for handler in self.handlers]
 
-class Window:
-    width, height = 1280, 820
-    def __init__(self):
-        self.events = SimpleNamespace(closing=Event())
-        self.calls = []
-        self.destroyed = False
-    def hide(self):
-        self.calls.append('hide')
-    def show(self):
-        self.calls.append('show')
-    def restore(self):
-        self.calls.append('restore')
-    def destroy(self):
-        self.calls.append('destroy')
-        if False not in self.events.closing.fire():
-            self.destroyed = True
+def run_case(background, tray_ready=True, exit_decisions=None, open_from_tray=False):
+    actions, events = Queue(), []
+    tray = None
 
-def run_case(ready=True, background=False, scenario=None):
-    loader = SourceFileLoader('launcher_contract', str(ROOT / 'launcher.pyw'))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(module)
-    window, options, requests = Window(), {}, []
     class Tray:
-        def __init__(self, icon, show, pet, exit):
-            self.available = ready
-            self.show_callback, self.pet_callback, self.exit_callback = show, pet, exit
+        def __init__(self, _, show, pet, exit_callback):
+            self.show = show
+            self.pet = pet
+            self.exit = exit_callback
+
         def start(self):
-            return ready
-    def create(*args, **kwargs):
-        options.update(kwargs)
-        return window
-    webview = SimpleNamespace(create_window=create, settings={}, start=lambda **kw: scenario(module, window, requests))
-    module.desktop_request = lambda route, body: requests.append((route, body)) or {'accepted': True}
-    with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, {'webview': webview, 'desktop': SimpleNamespace(NativeTray=Tray)}), patch.object(sys, 'argv', ['launcher.pyw'] + (['--background'] if background else [])), patch.object(module.ctypes.windll.shell32, 'SetCurrentProcessExplicitAppUserModelID', lambda *args: None):
-        module.APP_DATA, module.BOUNDS = Path(temp), Path(temp) / 'window.json'
-        module.open_window()
-    return module, window, options, requests
+            nonlocal tray
+            tray = self
+            if background and tray_ready:
+                self.show() if open_from_tray else self.exit()
+            return tray_ready
 
-def closing(module, window, requests):
-    identity = id(window)
-    assert False in window.events.closing.fire()
-    assert window.calls == ['hide'] and not requests and not window.destroyed
-    module.DESKTOP_TRAY.show_callback()
-    assert window.calls[-2:] == ['restore', 'show'] and id(window) == identity
-    module.DESKTOP_TRAY.pet_callback()
-    assert requests[-1] == ('pet', {'enabled': True, 'show': True})
-    requests.clear()
-    original_destroy = window.destroy
-    def observed_destroy():
-        assert module.EXIT_REQUESTED and requests == [('desktop/shutdown', {'force': False})]
-        original_destroy()
-    window.destroy = observed_destroy
-    module.DESKTOP_TRAY.exit_callback()
-    assert window.destroyed and module.EXIT_REQUESTED
-    module.DESKTOP_TRAY.exit_callback()
-    assert len(requests) == 1, 'explicit exit is idempotent'
+        def close(self):
+            events.append('tray closed')
 
-_, _, options, _ = run_case(scenario=closing)
-assert not options['hidden']
-_, _, options, _ = run_case(background=True, scenario=lambda m,w,r: None)
-assert options['hidden']
-def no_tray(module, window, requests):
-    assert False not in window.events.closing.fire()
-    assert 'hide' not in window.calls
-    window.destroy()
-    assert window.destroyed
-_, _, options, _ = run_case(ready=False, background=True, scenario=no_tray)
-assert not options['hidden'], 'background launch cannot disappear when tray unavailable'
+        def set_tooltip(self, value):
+            events.append(('tooltip', value))
 
-def confirm(module, window, requests):
+        def hide_icon(self):
+            events.append('tray hidden')
+
+        def restore_icon(self):
+            events.append('tray restored')
+            self.exit()
+
+    class Renderer:
+        def __init__(self):
+            self.process = None
+
+        def show(self, url):
+            events.append(('renderer started', url))
+            self.process = SimpleNamespace(is_alive=lambda: False, exitcode=0)
+            tray.pet()
+            tray.exit()
+            return True
+
+        def poll_shown(self):
+            return False
+
+        def acknowledge_open(self):
+            events.append('opening acknowledged')
+
+        def close(self):
+            if self.process:
+                events.append('renderer closed')
+                self.process = None
+
     def request(route, body):
-        requests.append((route, body))
-        if not body.get('force'):
-            raise HTTPError('http://fixture', 409, 'busy', {}, None)
-        return {}
-    module.desktop_request = request
+        events.append((route, body))
+
+    fake_desktop = SimpleNamespace(NativeTray=Tray,
+                                  native_window=lambda url, *_: events.append(('fallback window', url)))
+    original_exit = module.exit_cockpit
+    decisions = iter(exit_decisions) if exit_decisions else None
+    with patch.dict(sys.modules, {'desktop': fake_desktop}), patch.object(module, 'DesktopWindow', Renderer), \
+            patch.object(module, 'desktop_request', request), \
+            patch.object(module, 'exit_cockpit', lambda: next(decisions) if decisions else original_exit()), \
+            patch.object(module, 'desktop_pet', lambda resume: events.append(('pet lifecycle', resume))):
+        module.run_desktop(actions, module.URL + '#settings=pet', background)
+    return events
+
+
+assert run_case(background=True) == ['tray hidden', ('desktop/shutdown', {'force': False}), 'tray closed']
+assert run_case(background=True, exit_decisions=[False, True]) == ['tray hidden','tray restored','tray hidden','tray closed']
+opened = run_case(background=True, open_from_tray=True)
+assert opened.index('opening acknowledged') < opened.index(('renderer started',module.URL)), 'Visible acknowledgement must precede renderer startup'
+assert opened.index('tray hidden') < opened.index(('desktop/shutdown',{'force':False})), 'Hide tray before waiting on backend'
+assert run_case(background=True, tray_ready=False) == [
+    ('pet lifecycle', True), ('fallback window', module.URL + '#settings=pet'), 'tray closed']
+normal = run_case(background=False)
+assert normal == [('renderer started', module.URL + '#settings=pet'), ('tray hidden'),
+                  ('pet lifecycle', True), 'renderer closed', ('pet lifecycle', False),
+                  ('pet', {'enabled': True, 'show': True}),
+                  ('desktop/shutdown', {'force': False}), 'tray closed']
+requests = []
+
+
+def busy_request(route, body):
+    requests.append((route, body))
+    if not body['force']:
+        raise HTTPError('http://fixture', 409, 'busy', {}, None)
+
+
+with patch.object(module, 'desktop_request', busy_request):
     with patch.object(module.ctypes.windll.user32, 'MessageBoxW', lambda *args: 7):
-        module.DESKTOP_TRAY.exit_callback()
-    assert not module.EXIT_REQUESTED and not window.destroyed
+        assert not module.exit_cockpit()
+        assert requests == [('desktop/shutdown', {'force': False})]
     with patch.object(module.ctypes.windll.user32, 'MessageBoxW', lambda *args: 6):
-        module.DESKTOP_TRAY.exit_callback()
-    assert requests[-1] == ('desktop/shutdown', {'force': True})
-    assert module.EXIT_REQUESTED and window.destroyed
-run_case(scenario=confirm)
-print('PASS launcher tray: close hides/keeps same app, show restores, explicit exit orders backend then destroy, busy confirm, unavailable tray permits close, background requires ready tray.')
+        assert module.exit_cockpit()
+        assert requests[-2:] == [('desktop/shutdown', {'force': False}), ('desktop/shutdown', {'force': True})]
+
+with patch.object(module, 'desktop_request', side_effect=URLError('Connection refused')):
+    with patch.object(module, 'listening', return_value=False):
+        assert module.exit_cockpit()
+    with patch.object(module, 'listening', return_value=True):
+        try:
+            module.exit_cockpit()
+        except URLError:
+            pass
+        else:
+            raise AssertionError('An active backend connection error must remain visible')
+
+print('PASS background starts no renderer, closing renderer keeps backend, tray actions, busy exit and offline exit remain available.')
+
+# Windows ShellExecute canonicalizes an authority-only URI by adding '/'.
+for path in ('', '/'):
+    with patch.object(sys, 'argv', ['Cockdex.exe', 'cockdex://respond' + path + '?token=' + 'a' * 43]), patch.object(module, 'desktop_request', return_value={'accepted': True}) as response:
+        assert module.notification_tap() == {'accepted': True}
+        response.assert_called_once_with('notification/respond', {'token': 'a' * 43})
+for suffix in ('/extra?token=' + 'a' * 43, '/?token=' + 'a' * 43 + '#bad', '/?token=' + 'a' * 43 + '&token=' + 'b' * 43):
+    with patch.object(sys, 'argv', ['Cockdex.exe', 'cockdex://respond' + suffix]), patch.object(module, 'desktop_request') as response:
+        try: module.notification_tap()
+        except ValueError: pass
+        else: raise AssertionError('Invalid notification URI accepted')
+        response.assert_not_called()
+print('PASS Windows notification protocol: canonical root slash accepted, paths/fragments/duplicate tokens rejected')

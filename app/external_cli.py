@@ -272,7 +272,7 @@ class ExternalCliController(Controller):
         self.connection = connection
         try:
             connection.rpc('initialize', {'clientInfo': {'name': 'codex_cockpit_external_cli',
-                           'title': 'Codex Cockpit', 'version': '0.1.1'}, 'capabilities': {'experimentalApi': True}})
+                           'title': 'Cockdex', 'version': '0.1.1'}, 'capabilities': {'experimentalApi': True}})
             connection.send({'jsonrpc': '2.0', 'method': 'initialized', 'params': {}})
         except Exception:
             connection.close()

@@ -1,0 +1,18 @@
+{
+  "email": {
+    "valid": ["person@example.com", "person+tag@localhost", "\"quoted local\"@example.com", "\"a@b\"@example.com", "\"\"@example.com", "person@[127.0.0.1]", "person@[IPv6:2001:db8::1]", "person(comment)@example.com", "person\r\n @example.com", "person@-example.com"],
+    "invalid": ["", "person", "person@", "@example.com", "a..b@example.com", "person@example..com", "Display Name <person@example.com>", "a@example.com,b@example.com", "a b@example.com", "person@éxample.com", "ü@example.com", "a@example.com\r\nBcc: victim@example.com"]
+  },
+  "uri": {
+    "valid": ["https://example.com/path?q=one%20two#part", "mailto:person@example.com", "urn:isbn:0451450523", "data:text/plain;charset=utf-8,hello", "file:///C:/Projects/Cockdex", "custom:", "custom:/absolute", "http://[2001:db8::1]:8080/", "http://[v1.a:b]/", "ftp://user:pass@example.com:21/file", "https://example.com:99999/path", "https://example.com/%FF"],
+    "invalid": ["", "/relative/path", "//example.com/path", "https://example.com/a b", "https://example.com/%GG", "https://example.com/%", "https://éxample.com/", "https://[not-ipv6]/", "https://[fe80::1%25eth0]/", "https://[v1.]/", "https://user@@example.com/", "https://example.com:port/", "https://example.com/[]", "https://example.com/#one#two", "https://example.com/\n"]
+  },
+  "date": {
+    "valid": ["2024-02-29", "2000-02-29", "0000-02-29", "9999-12-31"],
+    "invalid": ["2023-02-29", "1900-02-29", "2024-04-31", "2024-13-01", "2024-00-01", "2024-01-00", "2024-2-01", "2024-01-01T00:00:00Z", "+2024-01-01", "2024-01-01\n"]
+  },
+  "date-time": {
+    "valid": ["2024-02-29T12:34:56Z", "2024-02-29t12:34:56z", "2024-02-29T12:34:56.123456789+07:30", "2024-02-29T12:34:56-00:00", "2024-02-29T12:34:56+23:59", "0000-02-29T00:00:00Z", "1990-12-31T23:59:60Z", "1990-12-31T15:59:60-08:00", "1991-01-01T00:59:60+01:00", "2016-12-31T23:59:60.5Z"],
+    "invalid": ["2024-02-29T12:34:56", "2024-02-29T12:34Z", "2024-02-29 12:34:56Z", "2024-02-29T24:00:00Z", "2024-02-29T12:60:00Z", "2024-02-29T12:34:61Z", "2024-02-29T12:34:56+24:00", "2024-02-29T12:34:56+07:60", "2024-02-29T12:34:56.Z", "2023-02-29T12:34:56Z", "2024-02-29T12:34:60Z", "2024-02-28T23:59:60Z", "2024-02-29T23:59:60+01:00", "2024-02-29T12:34:56Z\n"]
+  }
+}

@@ -11,19 +11,141 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
 import threading
+import time
 import uuid
+from contextlib import contextmanager
 
-from control import ControlError, text, validate_form
+from control import ControlError, identifier, text, _input_images, validate_form, elicitation_metadata, validate_approval_decision, validate_permission_response
+from app_paths import app_data, integration_data
+from external_urls import validate_external_url
 
 MAX_FRAME = 8 * 1024 * 1024
 METHODS = {'item/commandExecution/requestApproval', 'item/fileChange/requestApproval',
            'item/permissions/requestApproval', 'item/tool/requestUserInput',
            'mcpServer/elicitation/request'}
 GATES = ('engine_identity', 'sandbox_service', 'cua', 'mcp_parent_binding', 'desktop_metadata')
+
+
+def process_alive(pid):
+    """Unknown/access-denied means alive. Never signal a Windows process."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return True
+    if os.name != 'nt':
+        try: os.kill(pid, 0)
+        except ProcessLookupError: return False
+        except PermissionError: return True
+        return True
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x00100000, False, pid)
+    if not handle:
+        return ctypes.get_last_error() != 87
+    try: return kernel.WaitForSingleObject(handle, 0) != 0
+    finally: kernel.CloseHandle(handle)
+
+
+@contextmanager
+def registry_claim(path):
+    """Serialize stale-owner replacement, including simultaneous launches."""
+    if os.name != 'nt':
+        import fcntl
+        with path.with_suffix('.claim.lock').open('a+b') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try: yield
+            finally: fcntl.flock(lock, fcntl.LOCK_UN)
+        return
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.ReleaseMutex.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    name = 'Local\\CockdexRelayRegistry-' + hashlib.sha256(os.path.normcase(str(path.absolute())).encode()).hexdigest()
+    handle = kernel.CreateMutexW(None, False, name)
+    if not handle:
+        raise OSError('Cannot lock Desktop relay registration')
+    acquired = False
+    try:
+        acquired = kernel.WaitForSingleObject(handle, 3000) in (0, 0x80)
+        if not acquired:
+            raise OSError('Desktop relay registration is busy')
+        yield
+    finally:
+        if acquired: kernel.ReleaseMutex(handle)
+        kernel.CloseHandle(handle)
+
+
+def publish_registry(path, value):
+    with registry_claim(path):
+        if path.exists():
+            if path.is_symlink() or path.stat().st_size > 8192:
+                raise OSError('Invalid existing relay registration')
+            try: old = json.loads(path.read_bytes())
+            except (ValueError, OSError): raise OSError('Cannot verify existing relay owner') from None
+            if not isinstance(old, dict) or old.get('schemaVersion') != 1 or process_alive(old.get('pid')):
+                raise OSError('Existing Desktop relay owner is still alive or unverified')
+            path.unlink()  # Only an OS-proven dead owner, under the claim lock.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'wb') as output:
+            output.write(_json(value))
+
+
+def _runtime_matches_owner(status, owner):
+    return (isinstance(status, dict) and isinstance(owner, dict)
+            and isinstance(owner.get('pid'), int) and not isinstance(owner.get('pid'), bool) and owner['pid'] > 0
+            and isinstance(owner.get('enginePid'), int) and not isinstance(owner.get('enginePid'), bool) and owner['enginePid'] > 0
+            and isinstance(owner.get('epoch'), str) and bool(owner['epoch'])
+            and status.get('pid') == owner.get('pid')
+            and status.get('enginePid') == owner.get('enginePid')
+            and status.get('epoch') == owner.get('epoch'))
+
+
+def publish_runtime_status(registry, value):
+    """An auxiliary launch must not replace the live conversation owner's status."""
+    registry = Path(registry)
+    path = registry.parent / 'runtime-status.json'
+    temporary = path.with_name('runtime-' + secrets.token_hex(8) + '.tmp')
+    try:
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        with registry_claim(registry):
+            if registry.exists():
+                if registry.is_symlink() or registry.stat().st_size > 8192:
+                    return False
+                owner = json.loads(registry.read_text(encoding='utf-8'))
+                if not isinstance(owner, dict) or owner.get('schemaVersion') != 1:
+                    return False
+                if process_alive(owner.get('pid')) and not _runtime_matches_owner(value, owner):
+                    return False
+            elif path.exists():
+                # Failed activation has no registry. Preserve another live
+                # launch's failure status rather than letting a probe relabel it.
+                if path.is_symlink() or path.stat().st_size > 8192:
+                    return False
+                previous = json.loads(path.read_text(encoding='utf-8'))
+                if (not isinstance(previous, dict)
+                        or process_alive(previous.get('pid')) and not _runtime_matches_owner(value, previous)):
+                    return False
+            with temporary.open('x', encoding='utf-8') as output:
+                json.dump(value, output)
+            temporary.replace(path)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+    finally:
+        try: temporary.unlink(missing_ok=True)
+        except OSError: pass
 
 
 class RelayError(Exception):
@@ -57,23 +179,29 @@ def _form_schema(value, depth=0):
     return value
 
 
+def extended_forms_available():
+    try:
+        from form_schema import validation_runtime_available
+        return validation_runtime_available()
+    except ImportError:
+        return False
+
+
 def validate_response(request, answer):
     """Allow a small typed protocol subset, without broadening native grants."""
     if not isinstance(answer, dict):
         raise RelayError('A typed response is required', 400)
     method, params = request['method'], request['params']
     if method in {'item/commandExecution/requestApproval', 'item/fileChange/requestApproval'}:
-        if set(answer) != {'decision'} or answer['decision'] not in {'accept', 'decline', 'cancel'}:
+        if set(answer) != {'decision'}:
             raise RelayError('Unsupported approval decision', 400)
-        offered = params.get('availableDecisions')
-        if offered is not None and answer['decision'] not in offered:
-            raise RelayError('Decision was not offered', 400)
-        if method == 'item/fileChange/requestApproval' and answer['decision'] == 'accept' and not request.get('item', {}).get('changes'):
+        validate_approval_decision(params, answer['decision'], method == 'item/fileChange/requestApproval')
+        if method == 'item/fileChange/requestApproval' and answer['decision'] in ('accept', 'acceptForSession') and not request.get('item', {}).get('changes'):
             raise RelayError('File changes are unavailable for review')
     elif method == 'item/tool/requestUserInput':
         questions, answers = params.get('questions'), answer.get('answers')
         if (set(answer) != {'answers'} or not isinstance(questions, list) or not questions
-                or not isinstance(answers, dict) or set(answers) != {q['id'] for q in questions}):
+                or not isinstance(answers, dict) or (answers and set(answers) != {q['id'] for q in questions})):
             raise RelayError('Answer every exact question id', 400)
         for value in answers.values():
             if not isinstance(value, dict) or set(value) != {'answers'} or not isinstance(value['answers'], list) or not 1 <= len(value['answers']) <= 16:
@@ -81,23 +209,29 @@ def validate_response(request, answer):
             for entry in value['answers']:
                 text(entry, 16000)
     elif method == 'item/permissions/requestApproval':
-        if set(answer) != {'permissions', 'scope'} or answer.get('scope') not in {'turn', 'session'}:
-            raise RelayError('Invalid permission scope', 400)
-        requested, granted = params.get('permissions'), answer.get('permissions')
-        if not isinstance(requested, dict) or not isinstance(granted, dict) or set(granted) - {'network', 'fileSystem'}:
-            raise RelayError('Unsupported permissions', 400)
-        if any(key not in requested or value != requested[key] for key, value in granted.items()):
-            raise RelayError('Cannot expand requested permissions', 400)
+        validate_permission_response(params, answer)
     elif method == 'mcpServer/elicitation/request':
+        if params.get('mode', 'form') not in {'form', 'openai/form', 'openaiForm', 'url'}:
+            raise RelayError('Unsupported elicitation mode', 400)
         action = answer.get('action')
         if action not in {'accept', 'decline', 'cancel'}:
             raise RelayError('Invalid elicitation action', 400)
+        if params.get('mode') == 'url':
+            # URL acceptance acknowledges the user's consent to an external
+            # browser interaction. It never claims provider authentication.
+            validate_url_elicitation(params)
+            if set(answer) != {'action'}:
+                raise RelayError('URL elicitation responses contain only an action', 400)
+            return copy.deepcopy(answer)
         if action == 'accept':
-            # URL/attestation flows stay in Desktop; never claim remote identity.
-            if params.get('mode') == 'url' or set(answer) != {'action', 'content'}:
+            # URL acknowledgements were handled above. Validate form content
+            # against its exact declared typed or extended schema here.
+            if set(answer) - {'action', 'content', '_meta'} or 'content' not in answer:
                 raise RelayError('This elicitation requires Desktop', 400)
             try:
-                validate_form(_form_schema(params.get('requestedSchema')), answer.get('content'))
+                elicitation_metadata(params, answer)
+                validate_form(_form_schema(params.get('requestedSchema')), answer.get('content'),
+                              extended=params.get('mode') in {'openai/form', 'openaiForm'})
             except (TypeError, KeyError, ValueError, RecursionError):
                 raise RelayError('Form schema requires Desktop', 400) from None
         elif set(answer) != {'action'}:
@@ -105,6 +239,18 @@ def validate_response(request, answer):
     else:
         raise RelayError('Request requires Desktop')
     return copy.deepcopy(answer)
+
+
+def validate_url_elicitation(params):
+    if (params.get('mode') != 'url'
+            or any(key in params for key in ('attestation', 'verificationId', 'challenge'))
+            or not isinstance(params.get('serverName'), str) or not params['serverName']
+            or not isinstance(params.get('elicitationId'), str) or not params['elicitationId']
+            or not isinstance(params.get('message'), str)):
+        raise RelayError('This request is not a generic URL elicitation', 400)
+    try: validate_external_url(params.get('url'))
+    except ValueError:
+        raise RelayError('Unsafe or unsupported elicitation URL', 400) from None
 
 
 class Relay:
@@ -118,10 +264,253 @@ class Relay:
         self.external_answers = set()
         self.resolved_answers = set()
         self.alive = True
+        self.internal_calls = {}
+        self.question_answers = set()
+        self.message_operations = {}
+        self.interrupt_operations = {}
+        self.suppressing_private_frame = False
+
+    def suppress_internal_chunk(self, raw, parse):
+        """Suppress even oversized private replies without buffering their body."""
+        if self.suppressing_private_frame:
+            self.suppressing_private_frame = not raw.endswith(b'\n')
+            return True
+        if parse:
+            return False
+        # The native JSON-RPC response serializer emits id before result. Only
+        # exact IDs generated by this owner may be suppressed.
+        match = re.match(rb'\s*\{\s*(?:"jsonrpc"\s*:\s*"2\.0"\s*,\s*)?"id"\s*:\s*"([^"\\]+)"', raw[:512])
+        if match:
+            rpc_id = match[1].decode('ascii', errors='replace')
+            with self.lock:
+                waiter = self.internal_calls.get(rpc_id)
+                if waiter is not None:
+                    if not waiter.get('expired'):
+                        waiter['value'] = {'error': {'message': 'Native reply exceeds the safe size limit'}}
+                        waiter['event'].set()
+                    self.suppressing_private_frame = not raw.endswith(b'\n')
+                    return True
+        return False
+
+    def call_owner(self, method, params, timeout=2):
+        """Private correlation only; engine replies never leak to Desktop IDs."""
+        rpc_id = 'cockdex-native-' + str(uuid.uuid4())
+        waiter = {'event': threading.Event()}
+        with self.lock:
+            if (not self.alive or len(self.internal_calls) >= 4096
+                    or sum(not call.get('expired') for call in self.internal_calls.values()) >= 8):
+                raise RelayError('Native owner is unavailable')
+            self.internal_calls[rpc_id] = waiter
+        try:
+            self.write_child(_json({'jsonrpc': '2.0', 'id': rpc_id, 'method': method, 'params': params}) + b'\n')
+            if not waiter['event'].wait(timeout):
+                raise RelayError('Native owner has not confirmed the operation', 504)
+            value = waiter['value']
+            if 'error' in value:
+                error = RelayError('Native owner rejected the operation: ' + str(value['error'].get('message', 'unknown error')), 409)
+                error.native_rejected = True
+                raise error
+            return value.get('result', {})
+        finally:
+            # Keep a bounded tombstone for late replies so native request IDs
+            # never receive an unrelated result after an HTTP timeout.
+            with self.lock:
+                waiter['expired'] = True
+                waiter.pop('value', None)
+
+    def send_message(self, body):
+        """Submit authenticated human input on this Desktop owner's connection.
+
+        No carrier conversation, delegation envelope or thread configuration
+        override is used. Record before dispatch; uncertain writes never retry.
+        """
+        if not isinstance(body, dict) or body.get('epoch') != self.epoch:
+            raise RelayError('Native owner has changed')
+        try:
+            thread_id, operation = identifier(body.get('thread_id')), identifier(body.get('operation_id'))
+            images = _input_images(body.get('images'))
+            value = body.get('text', '')
+            if value != '' or not images:
+                value = text(value)
+        except ControlError as error:
+            raise RelayError(str(error), error.status) from None
+        fingerprint = hashlib.sha256(_json([thread_id, value, images])).hexdigest()
+        with self.lock:
+            previous = self.message_operations.get(operation)
+            if previous:
+                if previous['fingerprint'] != fingerprint:
+                    raise RelayError('Message operation already names different input')
+                if 'result' in previous:
+                    return copy.deepcopy(previous['result'])
+                raise RelayError('Message already submitted; inspect the original thread')
+            if len(self.message_operations) >= 4096:
+                raise RelayError('Message operation limit reached; use Desktop')
+            self.message_operations[operation] = {'fingerprint': fingerprint}
+        dispatched = False
+        try:
+            metadata = self.call_owner('thread/read', {'threadId': thread_id, 'includeTurns': False}).get('thread', {})
+            if metadata.get('id') != thread_id:
+                raise RelayError('Original Desktop thread identity mismatch')
+            if metadata.get('status', {}).get('type') == 'notLoaded':
+                metadata = self.call_owner('thread/resume', {'threadId': thread_id, 'excludeTurns': True}).get('thread', {})
+            status = metadata.get('status', {}).get('type')
+            if metadata.get('id') != thread_id or status not in ('idle', 'active'):
+                raise RelayError('Original Desktop thread is not ready')
+            parts = ([{'type': 'text', 'text': value, 'text_elements': []}] if value else [])
+            parts.extend({'type': 'image', 'url': image} for image in images)
+            params = {'threadId': thread_id, 'input': parts, 'clientUserMessageId': operation}
+            method = 'turn/start'
+            if status == 'active':
+                turns = self.call_owner('thread/turns/list', {'threadId': thread_id, 'limit': 1, 'sortDirection': 'desc'}).get('data', [])
+                if not turns or turns[0].get('status') != 'inProgress' or not turns[0].get('id'):
+                    raise RelayError('Active turn changed; refresh before sending')
+                params['expectedTurnId'] = turns[0]['id']
+                method = 'turn/steer'
+            dispatched = True
+            native = self.call_owner(method, params, timeout=6)
+            result = {'accepted': True, 'epoch': self.epoch, 'thread_id': thread_id,
+                      'operation_id': operation, 'transport': 'desktop-native', 'native_method': method,
+                      'turn_id': native.get('turnId') or native.get('turn', {}).get('id')}
+            with self.lock:
+                self.message_operations[operation]['result'] = result
+            return result
+        except RelayError as error:
+            if getattr(error, 'native_rejected', False):
+                dispatched = False
+            if dispatched:
+                raise RelayError('Native message delivery uncertain; inspect the original thread before sending again', 504) from error
+            raise
+        finally:
+            if not dispatched:
+                with self.lock:
+                    self.message_operations.pop(operation, None)
+
+    def interrupt(self, body):
+        """Interrupt only the exact active native turn, without resuming a thread."""
+        if not isinstance(body, dict) or body.get('epoch') != self.epoch:
+            raise RelayError('Native owner has changed')
+        try:
+            thread_id, operation = identifier(body.get('thread_id')), identifier(body.get('operation_id'))
+        except ControlError as error:
+            raise RelayError(str(error), error.status) from None
+        fingerprint = hashlib.sha256(_json([self.epoch, thread_id])).hexdigest()
+        with self.lock:
+            previous = self.interrupt_operations.get(operation)
+            if previous:
+                if previous['fingerprint'] != fingerprint:
+                    raise RelayError('Interrupt operation already names another thread')
+                if 'result' in previous:
+                    return copy.deepcopy(previous['result'])
+                raise RelayError('Interrupt already attempted; inspect the original turn before trying again',
+                                 504 if previous.get('uncertain') else 409)
+            if len(self.interrupt_operations) >= 4096:
+                raise RelayError('Interrupt operation limit reached; use Desktop')
+            self.interrupt_operations[operation] = {'fingerprint': fingerprint}
+        dispatched = False
+        try:
+            metadata = self.call_owner('thread/read', {'threadId': thread_id, 'includeTurns': False}).get('thread', {})
+            if metadata.get('id') != thread_id or metadata.get('status', {}).get('type') != 'active':
+                raise RelayError('Original Desktop thread has no active turn')
+            turns = self.call_owner('thread/turns/list', {'threadId': thread_id, 'limit': 1, 'sortDirection': 'desc'}).get('data', [])
+            if (not isinstance(turns, list) or not turns or not isinstance(turns[0], dict)
+                    or turns[0].get('status') != 'inProgress' or not isinstance(turns[0].get('id'), str)
+                    or not turns[0]['id']):
+                raise RelayError('Active turn changed; refresh before stopping')
+            turn_id = turns[0]['id']
+            dispatched = True
+            self.call_owner('turn/interrupt', {'threadId': thread_id, 'turnId': turn_id}, timeout=6)
+            result = {'accepted': True, 'epoch': self.epoch, 'thread_id': thread_id,
+                      'operation_id': operation, 'transport': 'desktop-native',
+                      'native_method': 'turn/interrupt', 'turn_id': turn_id}
+            with self.lock:
+                self.interrupt_operations[operation]['result'] = result
+            return result
+        except RelayError as error:
+            if dispatched and not getattr(error, 'native_rejected', False):
+                with self.lock:
+                    self.interrupt_operations[operation]['uncertain'] = True
+                raise RelayError('Native interrupt delivery uncertain; inspect the original turn before trying again', 504) from error
+            raise
+
+    def respond_question(self, body):
+        from desktop_async import reply_envelope, validate_native_question
+        if not isinstance(body, dict) or body.get('epoch') != self.epoch:
+            raise RelayError('Native owner has changed')
+        request = body.get('request')
+        try:
+            envelope = reply_envelope(request, body.get('response'))
+        except (ControlError, AttributeError, KeyError, TypeError) as error:
+            raise RelayError(str(error), 400) from None
+        thread_id, turn_id = request['thread_id'], request.get('turn_id')
+        answer_ids = set(body['response']['answers'])
+        identities = {(thread_id, turn_id, key) for key in answer_ids}
+        with self.lock:
+            if identities & self.question_answers or len(self.question_answers) >= 4096:
+                raise RelayError('Question already submitted; inspect the original thread')
+            self.question_answers.update(identities)
+        submitted = False
+        try:
+            # Native history is authoritative. Restrict the reply to an exact
+            # original question, and reject stale/previously answered cards.
+            metadata = self.call_owner('thread/read', {'threadId': thread_id, 'includeTurns': False}).get('thread', {})
+            if metadata.get('id') == thread_id and metadata.get('status', {}).get('type') == 'notLoaded':
+                metadata = self.call_owner('thread/resume', {'threadId': thread_id, 'excludeTurns': True}).get('thread', {})
+            status = metadata.get('status', {}).get('type')
+            if metadata.get('id') != thread_id or status not in ('idle', 'active'):
+                raise RelayError('Original Desktop thread is not ready')
+            recent = self.call_owner('thread/items/list', {'threadId': thread_id, 'limit': 25, 'sortDirection': 'desc'})
+            entries = list(recent.get('data', []))
+            try:
+                validate_native_question(request, entries, answer_ids)
+            except ControlError:
+                cursor, deadline = None, time.monotonic() + 4
+                for _ in range(8):
+                    query = {'threadId': thread_id, 'turnId': turn_id, 'limit': 25, 'sortDirection': 'desc'}
+                    if cursor is not None:
+                        query['cursor'] = cursor
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    page = self.call_owner('thread/items/list', query, timeout=min(2, remaining))
+                    entries.extend(page.get('data', []))
+                    try:
+                        validate_native_question(request, entries, answer_ids)
+                        break
+                    except ControlError:
+                        cursor = page.get('nextCursor')
+                        if not cursor:
+                            raise
+                validate_native_question(request, entries, answer_ids)
+            params = {'threadId': thread_id, 'input': [{'type': 'text', 'text': envelope, 'text_elements': []}]}
+            method = 'turn/steer' if status == 'active' else 'turn/start'
+            if method == 'turn/steer':
+                params['expectedTurnId'] = turn_id
+            submitted = True
+            result = self.call_owner(method, params)
+            return {'submitted': True, 'epoch': self.epoch, 'native_method': method,
+                    'thread_id': thread_id, 'turn_id': result.get('turnId') or result.get('turn', {}).get('id')}
+        except ControlError as error:
+            raise RelayError(str(error), error.status) from None
+        except RelayError as error:
+            if getattr(error, 'native_rejected', False):
+                submitted = False
+            raise
+        finally:
+            if not submitted:
+                with self.lock:
+                    self.question_answers.difference_update(identities)
 
     def observe(self, value):
         if not isinstance(value, dict):
             return
+        if 'id' in value and 'method' not in value:
+            with self.lock:
+                waiter = self.internal_calls.get(value['id']) if isinstance(value['id'], str) else None
+                if waiter is not None:
+                    if not waiter.get('expired'):
+                        waiter['value'] = value
+                        waiter['event'].set()
+                    return False
         method, params = value.get('method'), value.get('params', {})
         if not isinstance(params, dict):
             return
@@ -152,6 +541,11 @@ class Relay:
                 except RelayError:
                     return
                 thread_id, turn_id = params.get('threadId'), params.get('turnId')
+                # MCP elicitation is identified by its native request id. The
+                # engine's turn correlation may legitimately be absent/null;
+                # preserve that value rather than inventing an active turn.
+                valid_turn = (isinstance(turn_id, str) and bool(turn_id)
+                              or method == 'mcpServer/elicitation/request' and turn_id is None)
                 previous = self.pending.get(key)
                 if previous:
                     if previous['method'] != method or previous['params'] != params:
@@ -159,17 +553,24 @@ class Relay:
                         # expose externally. Native protocol still passes.
                         self.pending.pop(key, None)
                     return
-                if (not isinstance(thread_id, str) or not isinstance(turn_id, str)
-                        or not thread_id or not turn_id or len(self.pending) >= 256
+                if (not isinstance(thread_id, str) or not thread_id or not valid_turn or len(self.pending) >= 256
                         or len(_json(value)) > 256 * 1024 or key in self.external_answers
                         or sum(len(_json(v)) for v in self.pending.values()) > 768 * 1024):
                     return
                 # Unknown/identity-based requests remain Desktop-only.
-                if params.get('mode') == 'url' or any(k in params for k in ('attestation', 'verificationId', 'challenge')):
+                if any(k in params for k in ('attestation', 'verificationId', 'challenge')):
                     return
+                if method == 'mcpServer/elicitation/request' and params.get('mode', 'form') not in {'form', 'openai/form', 'openaiForm', 'url'}:
+                    return
+                if params.get('mode') == 'url':
+                    try: validate_url_elicitation(params)
+                    except RelayError: return
                 self.pending[key] = {'epoch': self.epoch, 'request_id': value['id'],
                     'request_instance': str(uuid.uuid4()),
                     'thread_id': thread_id, 'turn_id': turn_id, 'method': method,
+                    'supports_url_elicitation': True,
+                    'supports_extended_forms': extended_forms_available(),
+                    'supports_strict_auto_review': True,
                     'params': copy.deepcopy(params), 'state': 'pending',
                     'item': self.items.get((thread_id, turn_id, params.get('itemId')), {})}
             elif method == 'serverRequest/resolved':
@@ -212,7 +613,14 @@ class Relay:
 
     def snapshot(self, thread_id=None):
         with self.lock:
-            return {'epoch': self.epoch, 'alive': self.alive,
+            return {'epoch': self.epoch, 'alive': self.alive, 'async_questions': True,
+                    'human_messages': True, 'image_input': True,
+                    'native_interrupt': True,
+                    'elicitation_persistence': True, 'extended_approvals': True,
+                    'supports_titled_multi_select': True,
+                    'supports_url_elicitation': True,
+                    'supports_extended_forms': extended_forms_available(),
+                    'supports_strict_auto_review': True,
                     'pending': [copy.deepcopy(v) for v in self.pending.values()
                                 if thread_id is None or v['thread_id'] == thread_id]}
 
@@ -357,6 +765,15 @@ class RelayHandler(BaseHTTPRequestHandler):
                 value = {'epoch': snapshot['epoch'], 'alive': snapshot['alive'],
                          'thread_ids': list({v['thread_id'] for v in snapshot['pending']}),
                          'transport': 'desktop-relay'}
+                value['async_questions'] = True
+                value['human_messages'] = True
+                value['image_input'] = True
+                value['native_interrupt'] = True
+                value['elicitation_persistence'] = True
+                value['supports_titled_multi_select'] = True
+                value['supports_url_elicitation'] = True
+                value['supports_extended_forms'] = extended_forms_available()
+                value['supports_strict_auto_review'] = True
             elif self.path == '/v1/pending':
                 value = self.server.relay.snapshot()
             else:
@@ -368,15 +785,16 @@ class RelayHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             self._authorize()
-            if self.path != '/v1/respond':
+            if self.path not in {'/v1/respond', '/v1/question/respond', '/v1/message', '/v1/interrupt'}:
                 raise RelayError('Unknown endpoint', 404)
             if self.headers.get('Transfer-Encoding') or self.headers.get('Content-Type') != 'application/json':
                 raise RelayError('JSON with explicit length required', 400)
             length = int(self.headers.get('Content-Length', '0'))
-            if not 0 < length <= 256 * 1024:
+            if not 0 < length <= (MAX_FRAME - 4096 if self.path == '/v1/message' else 256 * 1024):
                 raise RelayError('Response too large', 413)
             value = json.loads(self.rfile.read(length))
-            self._reply(200, self.server.relay.respond(value))
+            handler = self.server.relay.send_message if self.path == '/v1/message' else self.server.relay.interrupt if self.path == '/v1/interrupt' else self.server.relay.respond_question if self.path == '/v1/question/respond' else self.server.relay.respond
+            self._reply(200, handler(value))
         except RelayError as error:
             self._reply(error.status, {'error': str(error)})
         except (ValueError, UnicodeError, RecursionError):
@@ -386,24 +804,35 @@ class RelayHandler(BaseHTTPRequestHandler):
 class RelayAdapter:
     """Backend-only gateway; its own metadata/key must never reach the browser."""
     def __init__(self, registry=None):
-        self.registry = Path(registry or Path(os.environ.get('LOCALAPPDATA', Path.home())) /
-                             'CodexCockpit' / 'desktop-relay' / 'active.json')
+        self.configured_plan = None if registry else integration_data() / 'desktop-relay' / 'review.json'
+        self.registry = Path(registry) if registry else integration_data() / 'desktop-relay' / 'active.json'
+        self.previous_registry = None if registry else app_data() / 'desktop-relay' / 'active.json'
+        # An already-running pre-upgrade Desktop retains its own registry until
+        # it exits. This is read-only compatibility, never a new legacy writer.
+        self.legacy_registry = None if registry else Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'CodexCockpit' / 'desktop-relay' / 'active.json'
 
     def _call(self, path, body=None):
         from urllib.parse import urlsplit
+        submitted = False
         try:
-            if self.registry.is_symlink() or self.registry.stat().st_size > 8192:
+            registry = self.registry
+            if not registry.exists() and self.previous_registry and self.previous_registry.exists():
+                registry = self.previous_registry
+            if not registry.exists() and self.legacy_registry and self.legacy_registry.exists():
+                registry = self.legacy_registry
+            if registry.is_symlink() or registry.stat().st_size > 8192:
                 raise RelayError('Invalid relay registry')
-            saved = json.loads(self.registry.read_text(encoding='utf-8'))
+            saved = json.loads(registry.read_text(encoding='utf-8'))
             url, token = urlsplit(saved['url']), saved['token']
             if (saved.get('schemaVersion') != 1 or url.scheme != 'http' or url.hostname != '127.0.0.1'
                     or not url.port or url.path or url.query or url.fragment or url.username
                     or not isinstance(token, str) or len(token) != 64):
                 raise RelayError('Invalid relay registry')
-            connection = http.client.HTTPConnection('127.0.0.1', url.port, timeout=3)
+            connection = http.client.HTTPConnection('127.0.0.1', url.port, timeout=15 if path in {'/v1/message', '/v1/interrupt'} else 10 if path == '/v1/question/respond' else 3)
             headers = {'Authorization': 'Bearer ' + token, 'X-Relay-CSRF': token,
                        'Content-Type': 'application/json'}
             try:
+                submitted = body is not None
                 connection.request('POST' if body is not None else 'GET', path,
                                    _json(body) if body is not None else None, headers)
                 response = connection.getresponse()
@@ -421,6 +850,8 @@ class RelayAdapter:
         except RelayError:
             raise
         except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+            if submitted:
+                raise RelayError('Desktop operation delivery uncertain; inspect the original thread before retrying', 504) from None
             raise RelayError('Desktop relay is not active') from None
 
     def capabilities(self, thread_id):
@@ -440,17 +871,81 @@ class RelayAdapter:
     def respond(self, body):
         return self._call('/v1/respond', body)
 
+    def features(self):
+        return self._call('/v1/status')
 
-def load_plan(path):
+    def readiness(self):
+        """Public, credential-free reason a configured native integration is offline."""
+        if self.configured_plan is None or not self.configured_plan.is_file():
+            return None
+        try:
+            status_path = self.configured_plan.parent / 'runtime-status.json'
+            if status_path.stat().st_size <= 8192:
+                status = json.loads(status_path.read_text(encoding='utf-8'))
+                # Registry ownership wins over a stale singleton status left by
+                # older probes/helpers. Never project another process's failure.
+                for registry in (self.registry, self.previous_registry, self.legacy_registry):
+                    if registry is None or not registry.exists():
+                        continue
+                    if registry.is_symlink() or registry.stat().st_size > 8192:
+                        status = {}
+                        break
+                    owner = json.loads(registry.read_text(encoding='utf-8'))
+                    if (isinstance(owner, dict) and owner.get('schemaVersion') == 1
+                            and process_alive(owner.get('pid')) and not _runtime_matches_owner(status, owner)):
+                        status = {}
+                    break
+                if status.get('state') == 'incompatible' and process_alive(status.get('pid')):
+                    return {'code': 'desktop_protocol_incompatible',
+                            'reason': 'Bản Codex mới chưa qua kiểm tra tương thích giao thức. Hội thoại gốc vẫn hoạt động; Cockdex chưa thể gửi hoặc trả lời từ xa.'}
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        try:
+            load_plan(self.configured_plan)
+        except (RelayError, OSError, ValueError, KeyError, TypeError):
+            return {'code': 'desktop_engine_review_required',
+                    'reason': 'Codex đã cập nhật hoặc cấu hình Relay không còn hợp lệ. Cần kiểm tra engine mới trước khi bật lại kết nối.'}
+        return {'code': 'desktop_reload_required',
+                'reason': 'Relay đã cấu hình nhưng chưa kết nối với Codex đang chạy. Cần khởi động lại Codex để nhận bản Relay đã cài.'}
+
+    def respond_question(self, request, response):
+        features = self.features()
+        if not features.get('async_questions'):
+            raise RelayError('Desktop must reopen to load native question support')
+        return self._call('/v1/question/respond', {'epoch': features['epoch'], 'request': request, 'response': response})
+
+    def send_message(self, thread_id, value, operation_id, images=None):
+        features = self.features()
+        if not features.get('alive') or not features.get('human_messages'):
+            raise RelayError('Desktop must reopen to load human message support')
+        return self._call('/v1/message', {'epoch': features['epoch'], 'thread_id': thread_id,
+                                       'operation_id': operation_id, 'text': value, 'images': images or []})
+
+    def interrupt(self, thread_id, operation_id, epoch=None):
+        features = self.features()
+        if not features.get('alive') or features.get('native_interrupt') is not True:
+            raise RelayError('Desktop must reopen to load native interrupt support')
+        if epoch is not None and features.get('epoch') != epoch:
+            raise RelayError('Native owner has changed')
+        return self._call('/v1/interrupt', {'epoch': features['epoch'], 'thread_id': thread_id,
+                                         'operation_id': operation_id})
+
+
+def reviewed_plan_document(path):
     """Review gates cannot be bypassed by environment-variable activation."""
     path = Path(path)
     if path.is_symlink() or path.stat().st_size > 16384:
         raise RelayError('Invalid activation plan')
     plan = json.loads(path.read_text(encoding='utf-8'))
-    if (plan.get('schemaVersion') != 1 or plan.get('enabled') is not True
+    if (not isinstance(plan, dict) or plan.get('schemaVersion') != 1 or plan.get('enabled') is not True
             or plan.get('reviewed') is not True
             or any(plan.get('gates', {}).get(gate) is not True for gate in GATES)):
         raise RelayError('Desktop relay activation has not passed runtime review')
+    return plan
+
+
+def load_plan(path):
+    plan = reviewed_plan_document(path)
     engine = Path(plan['engine'])
     if (not engine.is_absolute() or not engine.is_file()
             or (getattr(sys, 'frozen', False) and engine.resolve() == Path(sys.executable).resolve())):
@@ -459,6 +954,43 @@ def load_plan(path):
         digest = hashlib.file_digest(source, 'sha256').hexdigest()
     if not secrets.compare_digest(digest, plan.get('engineSha256', '')):
         raise RelayError('Original engine changed; review again')
+    return plan
+
+
+def load_current_plan(path, current):
+    """Keep reviewed settings across compatible updates of the OS-owned package."""
+    try:
+        plan = load_plan(path)
+        if current is None or Path(plan['engine']).resolve() == current.resolve():
+            return plan
+    except (RelayError, OSError, ValueError, KeyError):
+        plan = reviewed_plan_document(path)
+    if current is None or plan.get('autoUpdateBundledEngine') is not True:
+        raise RelayError('Bundled engine changed; automatic compatibility checks are not enabled')
+    from engine_compatibility import verify_bundled_upgrade, CompatibilityError
+    try:
+        evidence = verify_bundled_upgrade(current)
+    except (CompatibilityError, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired) as error:
+        raise RelayError('Bundled engine compatibility check failed: ' + str(error)) from None
+    if reviewed_plan_document(path) != plan:
+        raise RelayError('Relay settings changed during the engine compatibility check')
+    plan = copy.deepcopy(plan)
+    plan.update(engine=evidence['engine'], engineSha256=evidence['engineSha256'])
+    plan.setdefault('validation', {})['automaticBundledUpgrade'] = evidence
+    # Atomic best-effort persistence is a startup optimization. Read-only
+    # profiles still use this verified plan for the current child, never fall
+    # back to an unverified executable or turn gates on by themselves.
+    path = Path(path)
+    temporary = path.with_name('review-' + secrets.token_hex(8) + '.tmp')
+    try:
+        with temporary.open('x', encoding='utf-8') as output:
+            json.dump(plan, output, indent=2)
+        temporary.replace(path)
+    except OSError:
+        pass
+    finally:
+        try: temporary.unlink(missing_ok=True)
+        except OSError: pass
     return plan
 
 
@@ -530,7 +1062,9 @@ def resolve_parent_engine():
     finally:
         kernel.CloseHandle(snapshot)
     pid = os.getpid()
-    for _ in range(6):
+    # Frozen bootloaders, Python venv launchers and a shell can add several
+    # legitimate ancestors. Still resolve only an OS-assigned signed package.
+    for _ in range(12):
         pid = parents.get(pid)
         if not pid:
             return None
@@ -540,7 +1074,37 @@ def resolve_parent_engine():
     return None
 
 
-def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True):
+def desktop_mcp_launch_args(arguments, engine, codex_home):
+    """Restore public launch options omitted by Desktop's custom-CLI branch.
+
+    The packaged Desktop only emits these options when its executable is the
+    bundled CLI, so a transparent wrapper must supply the equivalent options.
+    No private package identity, parent binding or CUA pipe is manufactured.
+    Existing per-tool launch overrides remain authoritative.
+    """
+    result = list(arguments)
+    engine, codex_home = Path(engine), Path(codex_home)
+    node_repl = next((path for path in (engine.parent / 'cua_node' / 'bin' / 'node_repl.exe',
+                                       engine.parent / 'node_repl.exe') if path.is_file()), None)
+    if not codex_home.is_absolute() or node_repl is None:
+        return result
+
+    plugin_overrides, server_overrides = set(), set()
+    for index, argument in enumerate(arguments):
+        if argument == '--plugin-mcp-launch-cwd' and index + 3 < len(arguments):
+            plugin_overrides.add((arguments[index + 1], arguments[index + 2]))
+        elif argument == '--mcp-launch-cwd' and index + 3 < len(arguments):
+            server_overrides.add(arguments[index + 1])
+    plugin = ('unified-computer-use@openai-bundled', 'cua_repl')
+    if plugin not in plugin_overrides:
+        result.extend(['--plugin-mcp-launch-cwd', *plugin, str(codex_home)])
+    for server in ('node_repl', 'artifact_session'):
+        if server not in server_overrides:
+            result.extend(['--mcp-launch-cwd', server, str(node_repl), str(codex_home)])
+    return result
+
+
+def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True, activation_reason=None):
     """Launch exactly one provided engine; caller has already checked the plan."""
     # A blocked BufferedReader daemon can abort Python finalization if the core
     # exits before Desktop closes stdin. Raw IO has no such buffered-reader lock.
@@ -561,6 +1125,11 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True)
     serving = None
     registered = False
     registry = Path(registry) if registry else None
+    def runtime_status(state):
+        if not getattr(sys, 'frozen', False) or registry is None:
+            return
+        publish_runtime_status(registry, {'version': 1, 'pid': os.getpid(), 'enginePid': child.pid,
+                               'engine': str(command[0]), 'epoch': relay.epoch, 'state': state, 'at': time.time()})
     # Sidecar failures degrade the SAME child's native transport, never start a
     # replacement engine and never prevent Desktop's original process launch.
     try:
@@ -568,13 +1137,12 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True)
             raise OSError('Native passthrough selected')
         server = RelayHTTP(relay, token)
         registry.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(registry, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        publish_registry(registry, {'schemaVersion': 1, 'epoch': relay.epoch, 'pid': os.getpid(),
+                                    'enginePid': child.pid, 'url': server.origin, 'token': token})
         registered = True
-        with os.fdopen(fd, 'wb') as output:
-            output.write(_json({'schemaVersion': 1, 'epoch': relay.epoch, 'pid': os.getpid(),
-                                'enginePid': child.pid, 'url': server.origin, 'token': token}))
         serving = threading.Thread(target=server.serve_forever, daemon=True)
         serving.start()
+        runtime_status('active')
     except OSError:
         mirror = False
         if server:
@@ -583,6 +1151,8 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True)
         if registered:
             registry.unlink(missing_ok=True)
             registered = False
+    if not mirror:
+        runtime_status('incompatible' if activation_reason == 'incompatible' else 'unavailable')
 
     def inbound():
         try:
@@ -606,9 +1176,12 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True)
     threading.Thread(target=inbound, daemon=True).start()
     try:
         def outgoing(raw, parse):
+            if mirror and relay.suppress_internal_chunk(raw, parse):
+                return
             if parse and mirror:
                 try:
-                    relay.observe(json.loads(raw))
+                    if relay.observe(json.loads(raw)) is False:
+                        return
                 except (ValueError, UnicodeError, TypeError, KeyError, RecursionError):
                     pass
             write_all(stdout, raw)
@@ -633,7 +1206,7 @@ def run_relay(command, registry, stdin=None, stdout=None, env=None, mirror=True)
 
 def main(arguments=None):
     original = list(sys.argv[1:] if arguments is None else arguments)
-    folder = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'CodexCockpit' / 'desktop-relay'
+    folder = integration_data() / 'desktop-relay'
     plan_path = folder / 'review.json'
     explicit_plan = original[:1] == ['--plan']
     if original[:1] == ['--plan']:
@@ -647,21 +1220,27 @@ def main(arguments=None):
         # Source fixtures may explicitly review a Python fake engine; production
         # frozen helpers always resolve their launching Desktop's OS package.
         current = resolve_parent_engine() if getattr(sys, 'frozen', False) or not explicit_plan else None
+        explicit_transport = any(value == '--listen' or value.startswith('--listen=') for value in original)
+        if 'app-server' not in original or explicit_transport:
+            # Auxiliary browser/CLI processes are not the conversation owner.
+            # They need no Relay activation or compatibility probe on their path.
+            engine = current or Path(load_plan(plan_path)['engine'])
+            return subprocess.call([str(engine), *original],
+                                   stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr,
+                                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         try:
-            plan = load_plan(plan_path)
+            activation_reason = None
+            plan = load_current_plan(plan_path, current)
             engine = Path(plan['engine'])
             mirror = current is None or current.resolve() == engine.resolve()
             if not mirror:
                 engine = current
-        except (RelayError, OSError, ValueError, KeyError):
+        except (RelayError, OSError, ValueError, KeyError) as error:
             if current is None:
                 raise RelayError('No reviewed engine or OS-assigned Desktop package is available') from None
             engine, mirror, plan = current, False, {}
-        if 'app-server' not in original:
-            # Desktop may probe the selected CLI version before starting it.
-            return subprocess.call([str(engine), *original],
-                                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        if original.count('app-server') != 1 or any(v == '--listen' or v.startswith('--listen=') for v in original):
+            activation_reason = 'incompatible' if 'compatibility check failed' in str(error) else 'unavailable'
+        if original.count('app-server') != 1:
             raise RelayError('Only the original stdio app-server invocation is supported')
         if sys.stdin is None or sys.stdout is None:
             raise RelayError('Console packaging with inherited stdio is required')
@@ -671,7 +1250,12 @@ def main(arguments=None):
                 and plan.get('preserveWindowsSandboxService', True) is True
                 and not any('features.windows_sandbox_service' in value for value in original)):
             original = ['-c', 'features.windows_sandbox_service=true', *original]
-        return run_relay([str(engine), *original], plan.get('registry', folder / 'active.json'), mirror=mirror)
+        if (current is not None and current.resolve() == engine.resolve()
+                and plan.get('preserveBundledMcpLaunchContext', True) is True):
+            original = desktop_mcp_launch_args(
+                original, engine, os.environ.get('CODEX_HOME') or Path.home() / '.codex')
+        return run_relay([str(engine), *original], plan.get('registry', folder / 'active.json'),
+                         mirror=mirror, activation_reason=activation_reason)
     except (RelayError, OSError, ValueError, KeyError) as error:
         if sys.stderr:
             print('Desktop relay: ' + str(error), file=sys.stderr)

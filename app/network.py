@@ -12,6 +12,11 @@ class ServerBindings:
         self.lock = threading.RLock()
         self.closed = False
 
+    def addresses(self):
+        """Advertise only interfaces actually owned by this backend."""
+        with self.lock:
+            return sorted(self.extra)
+
     def refresh(self):
         addresses = set(self.address_provider()) - {'127.0.0.1', '0.0.0.0'}
         removed = []

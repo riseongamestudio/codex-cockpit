@@ -24,6 +24,9 @@
 .account-item .account-identity{min-width:0}.account-item .account-name{max-width:none}.account-item .account-secondary{font-size:10px}
 .account-field-label{display:block;margin-bottom:6px;color:var(--muted);font-size:9px}
 .account-item .account-quota{min-width:0;gap:10px}.account-item .quota-track{width:50px}.account-item .auth-pill{font-size:10px}.account-item .account-speed{font-size:11px}
+.quota-fill.quota-hourly{background:linear-gradient(to right,var(--green) 0%,var(--green) calc(var(--usable-percent)*1%),var(--orange) calc(var(--usable-percent)*1%),var(--orange) 100%)}
+.quota-fill.quota-hourly.quota-unknown{background:var(--muted)}
+.account-hourly:has(.quota-converted) .account-quota>span{font-size:11px;white-space:normal}
 .accounts-workspace .account-table[data-account-view=cards] .accounts-items{grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:14px}
 [data-account-view=cards] .account-item{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:20px;padding:19px}
 [data-account-view=cards] .account-identity{grid-column:1/-1}

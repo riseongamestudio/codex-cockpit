@@ -18,7 +18,7 @@ const css=fs.readFileSync(root+'chat-shell.css','utf8');
 const ids={a:'00000000-0000-0000-0000-000000000001',b:'00000000-0000-0000-0000-000000000002',c:'00000000-0000-0000-0000-000000000003',desktop:'00000000-0000-0000-0000-000000000004'};
 const now=Date.now()/1000;
 const base={now,loading_sessions:0,pool_health:{weekly_remaining:890,hourly_remaining:1135,auth_errors:2},sessions:[
- {id:ids.a,title:'# Build release ## Context hidden details',cwd:'D:/Project',model:'gpt-test',status:'running',last_activity:now-10,conversation_preview:[{kind:'user',text:'Please build this release.',sequence:1,timestamp:now-20},{kind:'assistant',text:'Checking release files.',sequence:2,timestamp:now-10}],timeline:[{kind:'group',calls:[],sequence:3}]},
+ {id:ids.a,title:'# Build release ## Context hidden details',cwd:'D:/Project',model:'gpt-test',status:'running',last_activity:now-10,conversation_preview:[{kind:'user',text:'Please build this release.',sequence:1,timestamp:now-20},{kind:'assistant',text:'Checking release files.',sequence:2,timestamp:now-10}],timeline:[{kind:'group',count:1,command_count:1,pending_count:1,label:'Đang chạy build.ps1',since:now-5,sequence:3}]},
  {id:ids.b,title:'Review changes',cwd:'D:/Other',model:'gpt-test',status:'done',last_activity:now-100},
  {id:ids.desktop,title:'Private desktop',status:'running',last_activity:now,desktop:true},
 ]};
@@ -44,12 +44,14 @@ function setup(mobile=false,url='http://127.0.0.1:8765/',userAgent='',storage={}
  return {dom,w,embeds,newCalls,pairCalls,draft,deliver,mobile(value){isMobile=value;mql.dispatchEvent(new w.Event('change'));},viewport};
 }
 function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.document.documentElement,{attributes:true,characterData:true,childList:true,subtree:true});fn();const records=obs.takeRecords();obs.disconnect();return records;}
+async function navigationIdle(w){for(let i=0;i<30;i++){await new Promise(resolve=>setTimeout(resolve,5));if(!w.CockdexNavigation?.pending)return;}throw new Error('Navigation remained pending');}
+async function baseRegressions(){
 {
  const {dom,w,embeds,newCalls,pairCalls,draft,deliver}=setup();
  try{
   const d=w.document,app=d.querySelector('.app-shell');
-  assert.equal(d.querySelector('.sidebar-brand strong').textContent,'Codex Cockpit');
-  assert.equal(d.querySelector('.shell-welcome h2').textContent,'Codex Cockpit');
+  assert.equal(d.querySelector('.sidebar-brand strong').textContent,'Cockdex');
+  assert.equal(d.querySelector('.shell-welcome h2').textContent,'Cockdex');
   assert.equal(d.getElementById('shell-chat-title').textContent,'Tất cả phiên');
   assert.equal(d.getElementById('overview-workspace').hidden,false,'normal startup opens all sessions');
   assert.equal(d.querySelectorAll('.shell-mark img').length,2,'brand uses the combined Cockpit knot icon');
@@ -67,6 +69,20 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   const overviewCard=d.querySelector(`#overview-collection [data-session="${ids.a}"]`);
   assert(overviewCard.querySelector('.feed').textContent.includes('Please build this release.'),'running overview card shows recent user text even when newest timeline unit is a tool');
   assert(overviewCard.querySelector('.feed').textContent.includes('Checking release files.'),'overview card shows recent assistant text');
+  const previewFeed=overviewCard.querySelector('.feed');
+  assert.equal(previewFeed.querySelector('.activity-label').textContent,'Đang chạy build.ps1');
+  assert.equal(previewFeed.querySelectorAll('.spinner').length,1,'pending group is not repeated as a live row');
+  const afterCommand=structuredClone(base);
+  Object.assign(afterCommand.sessions[0].timeline[0],{pending_count:0,label:'Đã chạy build.ps1',duration:5});
+  afterCommand.sessions[0].drafting_since=now;
+  w.chatShell.update(afterCommand);
+  assert.equal(overviewCard.querySelector('.feed'),previewFeed,'the running card retains its scrolling element');
+  assert(previewFeed.textContent.includes('Đã chạy build.ps1'));
+  assert(previewFeed.textContent.includes('Đang suy nghĩ'));
+  afterCommand.sessions[0].status='done';
+  w.chatShell.update(afterCommand);
+  assert.equal(previewFeed.querySelector('.live-chat-row'),null);
+  w.chatShell.update(structuredClone(base));
   assert.equal(d.querySelectorAll('.chat-list-row').length,2,'desktop source hidden by default');
   assert.equal(d.querySelector('.chat-list-title').textContent,'Build release','title strips appended context');
   assert.equal(d.getElementById('mobile-hourly').textContent,'1.135%','pool sum preserved above 100%');
@@ -75,6 +91,7 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   assert.equal(mutations(w,()=>{for(let i=0;i<5;i++)w.chatShell.update(structuredClone(base));}).length,0,'overview poll preserves the opened shared sheet and its focused fields');
   assert.equal(d.activeElement,search);search.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
   assert.equal(d.querySelector('.view-options-panel').open,false,'Escape closes the sheet while search is focused');
+  await navigationIdle(w);
   const a=d.querySelector(`[data-session="${ids.a}"]`);a.focus();
   let scrollMeasures=0;const feed=overviewCard.querySelector('.feed');
   Object.defineProperty(feed,'scrollHeight',{get(){scrollMeasures++;return 0;},configurable:true});
@@ -87,11 +104,13 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   assert(!app.classList.contains('sidebar-collapsed'),'choosing a desktop chat keeps sidebar open');
   const embedCount=embeds.length;a.click();assert.equal(embeds.length,embedCount,'same chat does not remount controller');
   // A pending controller chat joins the rail, keeps its original route and mounts inline.
-  deliver({threads:[{id:ids.c,title:'Interactive chat',cwd:'D:/Interactive',status:'running',messages:[]}],pending:[{key:'request-1',thread_id:ids.c}]});
-  const c=d.querySelector(`[data-session="${ids.c}"]`);assert(c);assert.equal(d.querySelector('.chat-list-heading').textContent,'Cần bạn trả lời');
+  const waiting={key:'request-1',thread_id:ids.c,state:'pending',method:'item/tool/requestUserInput'};
+  deliver({threads:[{id:ids.c,title:'Interactive chat',cwd:'D:/Interactive',status:'running',messages:[]}],pending:[waiting]});
+  const c=d.querySelector(`[data-session="${ids.c}"]`);assert(c);assert.equal(d.querySelector('.chat-list-heading').textContent,'Cần bạn xử lý');
+  assert.equal(c.querySelector('.chat-list-meta').textContent,'Cần trả lời');
   c.click();assert.equal(embeds.at(-1).host,'controlled-detail');assert.equal(d.getElementById('detail').hidden,true);
   assert.equal(d.getElementById('controlled-detail').hidden,false);draft.value='Keep this draft';draft.focus();
-  assert.equal(mutations(w,()=>deliver({threads:[{id:ids.c,title:'Interactive chat',cwd:'D:/Interactive',status:'running',messages:[]}],pending:[{key:'request-1',thread_id:ids.c}]})).length,0,'same control snapshot does not mutate forms or rail');
+  assert.equal(mutations(w,()=>deliver({threads:[{id:ids.c,title:'Interactive chat',cwd:'D:/Interactive',status:'running',messages:[]}],pending:[waiting]})).length,0,'same control snapshot does not mutate forms or rail');
   assert.equal(d.activeElement,draft);assert.equal(draft.value,'Keep this draft');
   w.T.settings.search='Review';w.chatShell.update(structuredClone(base));assert.equal(d.querySelectorAll('.chat-list-row').length,1);
   assert.equal(d.getElementById('shell-chat-title').textContent,'Interactive chat','filtering sidebar never changes selected header');
@@ -99,6 +118,11 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   const empty=d.querySelector('#collection > .empty');assert(empty);
   assert.equal(mutations(w,()=>w.chatShell.update(structuredClone(base))).length,0,'empty list is stable');assert.equal(d.querySelector('#collection > .empty'),empty);
   w.T.settings.search='';w.chatShell.update(structuredClone(base));
+  const deepId='00000000-0000-0000-0000-000000000099';
+  w.chatShell.choose(deepId);w.chatShell.detailRendered({id:deepId,title:'Deep link outside source filter',cwd:'D:/QA',status:'running',model:'test'});
+  w.chatShell.update(structuredClone(base));
+  assert.equal(d.getElementById('shell-chat-title').textContent,'Deep link outside source filter');
+  assert.equal(d.querySelector(`[data-session="${deepId}"]`),null,'detail metadata does not insert an excluded chat into the rail');
   w.T.setPage('accounts');assert.equal(d.getElementById('shell-chat-title').textContent,'Tài khoản');assert(!app.classList.contains('sidebar-collapsed'));
   w.T.setPage('stats');assert.equal(d.getElementById('shell-chat-title').textContent,'Thống kê');assert.equal(d.querySelector('.shell-footer').hidden,true);
   d.getElementById('shell-new').click();d.getElementById('shell-phone').click();assert.equal(newCalls.length,1);assert.equal(pairCalls.length,1);
@@ -115,6 +139,7 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   const open=d.getElementById('sidebar-open');open.focus();open.click();
   assert(app.classList.contains('sidebar-open'));assert.equal(content.inert,true);assert.equal(rail.inert,false);assert.equal(d.activeElement,d.getElementById('sidebar-close'));
   d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert(!app.classList.contains('sidebar-open'));assert.equal(d.activeElement,open);assert.equal(content.inert,false);
+  await navigationIdle(w);
   open.click();d.querySelector(`[data-session="${ids.a}"]`).click();assert(!app.classList.contains('sidebar-open'));
   mobile(false);assert.equal(rail.inert,false,'desktop breakpoint restores rail');mobile(true);assert.equal(rail.inert,true);
   // VisualViewport shrink follows keyboard without scrolling or replacing the draft.
@@ -169,7 +194,7 @@ function mutations(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.
   assert(w.document.querySelector('[data-session="00000000-0000-0000-0000-000000000005"]'),'same prompt without verified probe provenance remains visible');
   assert.equal(w.document.querySelector('[data-session="unknown"]'),null,'unkeyed usage aggregate is not a chat');
   assert(w.document.querySelector('.chat-list-heading').textContent);
-  assert([...w.document.querySelectorAll('.chat-list-heading')].some(h=>h.textContent==='Chỉ có log API'));
+  assert.equal(w.document.querySelector('[data-session="00000000-0000-0000-0000-000000000006"]'),null,'keyed usage aggregate is not a chat either');
   assert.equal(calls.filter(url=>String(url).includes('/api/history')||String(url).includes('/api/session')).length,0,'overview snippets do not eagerly request individual history pages');
  }finally{dom.window.close();}
 }
@@ -194,6 +219,7 @@ for(const hash of ['s','control']){
   assert.equal(density.closest('.overview-toolbar')!==null,true);assert.equal(density.value,'full');
  }finally{dom.window.close();}
 }
+}
 assert(css.includes('@media(max-width:760px)')&&css.includes('.sidebar-open .app-sidebar'));
 assert(css.includes('.control-composer')&&css.includes('env(safe-area-inset-bottom)'));
 assert(css.includes('@media(prefers-reduced-motion:reduce)'));
@@ -201,7 +227,7 @@ async function settingsUpdates(){
  for(const android of [false,true]){
   const {dom,w}=setup(false,'http://127.0.0.1:8765/',android?'Android CodexCockpitAndroid/0.1.0':'Windows');
   try{
-   const calls=[];let payload={current:'0.1.0',latest:'0.2.0',available:true,checking:false,windows_url:'https://github.com/riseongamestudio/codex-cockpit/releases/download/v0.2.0/windows.zip',android_url:'https://github.com/riseongamestudio/codex-cockpit/releases/download/v0.2.0/android.apk'};
+   const calls=[];let payload={current:'0.1.0',latest:'0.2.0',available:true,checking:false,windows_url:'https://github.com/riseongamestudio/Cockdex/releases/download/v0.2.0/windows.zip',android_url:'https://github.com/riseongamestudio/Cockdex/releases/download/v0.2.0/android.apk'};
    w.fetch=async url=>{calls.push(url);return{ok:true,json:async()=>payload};};
    const button=w.document.getElementById('shell-settings');button.focus();button.click();
    await new Promise(resolve=>setTimeout(resolve,0));
@@ -209,21 +235,215 @@ async function settingsUpdates(){
    assert(modal.open);assert(button.classList.contains('has-update'));assert.equal(download.hidden,false);
    assert.equal(download.getAttribute('rel'),'noopener noreferrer');assert(download.href.endsWith(android?'android.apk':'windows.zip'));
    assert(modal.querySelector('.settings-version').textContent.includes('0.1.0'));
-   modal.querySelector('.settings-check').click();await new Promise(resolve=>setTimeout(resolve,0));assert(calls.at(-1).endsWith('?force=1'));
+   modal.querySelector('.settings-check').click();await new Promise(resolve=>setTimeout(resolve,0));assert(calls.some(url=>url.endsWith('/updates?force=1')));
    payload={...payload,windows_url:'javascript:alert(1)',android_url:'https://evil.test/releases/download/malware.apk'};
    modal.querySelector('.settings-check').click();await new Promise(resolve=>setTimeout(resolve,0));assert.equal(download.hidden,true);assert.equal(download.hasAttribute('href'),false);
    modal.querySelector('[aria-label="Đóng cài đặt"]').click();assert.equal(modal.open,false);assert.equal(w.document.activeElement,button);
   }finally{dom.window.close();}
  }
 }
+async function nativeAndroidUpdates(){
+ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+ for(const ua of ['Android CockdexAndroid/0.1.16','Android CockdexAndroid/0.1.20','Android Chrome/130','Windows']){
+  const {dom,w}=setup(true,'https://cockdex.test.ts.net/',ua);
+  try{
+   const calls=[];let deadTailnet=false,origins=['https://user:secret@unsafe.test','https://unsafe.test/path','javascript:alert(1)','http://192.168.1.112:8765','https://cockdex.test.ts.net','https://other-pc-alias.ts.net'];
+   let local={available:true,version:'0.1.20',version_code:21,sha256:'a'.repeat(64),size:1048576,download_path:'/download/Cockdex-android.apk'};
+   let release={current:'0.1.20',latest:'0.1.16',available:false,checking:false,android_url:'https://github.com/riseongamestudio/Cockdex/releases/download/v0.1.16/Cockdex-android.apk'};
+   w.fetch=async(url,options={})=>{calls.push(url);if(options.mode==='no-cors'){assert.equal(options.credentials,'omit');assert(!url.includes('unsafe.test'));assert(url.endsWith('/api/android-update'));if(deadTailnet&&url.includes('other-pc-alias.ts.net'))throw new TypeError('DNS unreachable');return{type:'opaque',status:0};}return{ok:true,json:async()=>url==='/api/android-update'?local:url==='/api/control/connection-info'?{server_id:ids.a,origins}:release};};
+   const d=w.document,settings=d.getElementById('shell-settings');settings.click();await tick();
+   const download=d.querySelector('.settings-download'),status=d.querySelector('.settings-status'),version=d.querySelector('.settings-version');
+   if(ua.includes('/0.1.16')){
+    assert(version.textContent.includes('0.1.16'),'native version comes from actual phone UA, never PC version');
+    assert(status.textContent.includes('0.1.20'));assert(settings.classList.contains('has-update'));
+    assert.equal(download.href,'https://other-pc-alias.ts.net/download/Cockdex-android.apk','old native gets a different server-provided origin and prefers tailnet');
+    assert(download.textContent.includes('từ PC'));assert(d.querySelector('.settings-note').textContent.includes('other-pc-alias.ts.net'));
+    deadTailnet=true;d.querySelector('.settings-check').click();await tick();assert.equal(download.href,'http://192.168.1.112:8765/download/Cockdex-android.apk','unreachable tailnet DNS cannot beat a reachable supplied LAN alias');deadTailnet=false;
+    origins=['https://cockdex.test.ts.net'];d.querySelector('.settings-check').click();await tick();
+    assert(download.hidden&&!download.hasAttribute('href'),'old native cannot silently use same-origin APK without DownloadListener');
+    assert(d.querySelector('.settings-note').textContent.includes('Chưa có địa chỉ tải'));
+    assert(!d.querySelector('.settings-manual-update').hidden);assert.equal(d.querySelector('.settings-manual-update input').value,'https://cockdex.test.ts.net/download/Cockdex-android.apk');
+    origins=['http://192.168.1.112:8765'];release={...release,latest:'0.1.19',available:false,android_url:'https://github.com/riseongamestudio/Cockdex/releases/download/v0.1.19/Cockdex-android.apk'};
+    d.querySelector('.settings-check').click();await tick();assert(download.href.includes('github.com/riseongamestudio/Cockdex/releases/download/v0.1.19/'),'GitHub Releases is primary even when PC also has a newer internal APK');
+    release={...release,latest:'0.1.20',android_url:'https://github.com/riseongamestudio/Cockdex/releases/download/v0.1.20/Cockdex-android.apk'};
+    d.querySelector('.settings-check').click();await tick();assert(download.href.includes('github.com/riseongamestudio/Cockdex/releases/download/v0.1.20/'),'same-version local APK never takes precedence over GitHub');
+    local={available:false};d.querySelector('.settings-check').click();await tick();assert(download.href.includes('github.com'),'release compared against phone016, even though backend020 reports available=false');
+    local={available:true,version:'0.1.21',version_code:22,sha256:'invalid',size:1,download_path:'/download/Cockdex-android.apk'};release={...release,latest:'0.1.16'};
+    d.querySelector('.settings-check').click();await tick();assert(download.hidden&&!settings.classList.contains('has-update'),'invalid local manifest cannot advertise APK');
+   }else if(ua.includes('/0.1.20')){
+    assert(version.textContent.includes('0.1.20'));assert(download.hidden&&!settings.classList.contains('has-update'),'current native020 is not downgraded to GitHub016');
+    local={...local,version:'0.1.21',version_code:22};d.querySelector('.settings-check').click();await tick();assert.equal(download.href,'cockdex://external?url='+encodeURIComponent('https://cockdex.test.ts.net/download/Cockdex-android.apk'),'native020 supported external-browser route preserves the actual link gesture');assert(!download.hasAttribute('target'));
+   }else{
+    assert(!calls.includes('/api/android-update')&&!calls.includes('/api/control/connection-info'),'ordinary browsers and PC do not use native APK path');
+    assert(download.hidden&&!settings.classList.contains('has-update'));
+   }
+  }finally{dom.window.close();}
+ }
+}
+async function agentPanel(){
+ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+ const child='00000000-0000-0000-0000-000000000011',nested='00000000-0000-0000-0000-000000000012';
+ const {dom,w}=setup(true);
+ try{
+  let release,fail=false;const gate=new Promise(resolve=>release=resolve),calls=[];
+  let state={thread_id:ids.a,agents:[{id:child,parent_id:ids.a,name:'Halley',agent_path:'/root/review',role:'reviewer',status:'running',title:'Review the release',depth:1},{id:nested,parent_id:child,name:'Kepler',status:'unknown',depth:2}],truncated:false};
+  w.fetch=async url=>{
+   if(url.startsWith('/api/control/agents?')){calls.push(url);await gate;if(fail)return{ok:false,status:503};const id=new URL(url,w.location.href).searchParams.get('thread_id');return{ok:true,json:async()=>id===ids.a?structuredClone(state):{thread_id:id,agents:[],parent:{id:ids.a,title:'Build release'},truncated:false}};}
+   if(url.startsWith('/api/session?')){const id=new URL(url,w.location.href).searchParams.get('id');return{ok:true,json:async()=>({session:{id,title:'Backend title',cwd:'D:/Project',status:'idle'},history_entries:[],timeline:[],requests:[],history_more:false})};}
+   return{ok:true,json:async()=>({})};
+  };
+  const d=w.document,data=structuredClone(base);data.sessions.push({id:child,title:'Child normal card must stay hidden',parent_id:ids.a,source:'subagent',status:'running',last_activity:now});w.chatShell.update(data);
+  w.chatShell.choose(ids.a);const parentKey=w.history.state.cockdexNav.key;
+  assert(!d.getElementById('shell-agents').hidden);assert(d.querySelector('#shell-agents-dialog [role=status]').textContent.includes('Đang tải'));
+  release();await tick();await tick();
+  assert.equal(d.getElementById('shell-agents').textContent,'Agent 2');assert.equal(d.querySelectorAll('#overview-collection [data-session="'+child+'"],.chat-list-row[data-session="'+child+'"]').length,0);
+  d.getElementById('shell-agents').click();await tick();assert(d.getElementById('shell-agents-dialog').open);assert.equal(d.querySelectorAll('.shell-agent-row').length,2);
+  const row=d.querySelector('[data-agent="'+child+'"]');assert(row.textContent.includes('Halley')&&row.textContent.includes('Đang chạy')&&row.textContent.includes('/root/review'));
+  assert(d.querySelector('[data-agent="'+nested+'"]').textContent.includes('Chưa rõ trạng thái'),'unknown status is honest');
+  const sameRow=row;state.agents[0].status='done';d.getElementById('shell-agents').click();await tick();assert.equal(d.querySelector('[data-agent="'+child+'"]'),sameRow,'refresh preserves focused row DOM');assert(row.textContent.includes('Hoàn thành'));
+  row.click();await tick();await tick();assert.equal(w.T.getSelected(),child);assert.equal(d.getElementById('shell-chat-title').textContent,'Halley','child metadata works outside the global known/filter list');assert(!d.querySelector('.shell-agent-context').hidden);assert.equal(d.querySelectorAll('.chat-list-row[data-session="'+child+'"]').length,0);
+  assert(!d.getElementById('shell-agents-dialog').open);assert.notEqual(w.history.state.cockdexNav.key,parentKey);
+  w.history.back();await navigationIdle(w);await tick();assert.equal(w.T.getSelected(),ids.a,'Back from opened child returns directly to parent, not agents overlay');assert.equal(w.history.state.cockdexNav.key,parentKey);
+  d.getElementById('shell-agents').click();await tick();assert(d.getElementById('shell-agents-dialog').open);
+  assert(w.CockdexNavigation.back());await navigationIdle(w);assert(!d.getElementById('shell-agents-dialog').open,'native Back dismisses Agent panel only');assert.equal(w.T.getSelected(),ids.a);
+  // A fresh child can also return through the explicit parent affordance.
+  d.getElementById('shell-agents').click();await tick();d.querySelector('[data-agent="'+child+'"]').click();await tick();await tick();
+  d.querySelector('.shell-agent-context button').click();await tick();assert.equal(w.T.getSelected(),ids.a);
+  fail=true;d.getElementById('shell-agents').click();await tick();assert(d.querySelector('#shell-agents-dialog [role=status]').textContent.includes('Chưa tải được'));assert(!d.querySelector('#shell-agents-dialog .settings-check').hidden);
+  fail=false;state.agents=[];d.querySelector('#shell-agents-dialog .settings-check').click();await tick();assert(d.querySelector('#shell-agents-dialog [role=status]').textContent.includes('Chưa có agent'));assert.equal(d.querySelectorAll('.shell-agent-row').length,0);
+  assert(calls.every(url=>url.includes('thread_id=')));
+ }finally{dom.window.close();}
+}
+async function notificationPreferences(){
+ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+ for(const android of [false,true]){
+  const {dom,w,deliver}=setup(android,'http://127.0.0.1:8765/',android?'Android CockdexAndroid/0.1.21 CockdexNotifications/1':'Windows');
+  try{
+   let saved={questions:android,completions:android},release,fail=false;const reads=[],patches=[];
+   w.fetch=async()=>({ok:true,json:async()=>({})});
+   w.monitorControl.notificationSettings=async patch=>{
+    if(patch){patches.push(structuredClone(patch));await new Promise(resolve=>{release=resolve;});if(fail)throw new Error('Không lưu được lựa chọn.');saved={...saved,...patch};}
+    else reads.push(true);
+    return structuredClone(saved);
+   };
+   const request={key:'keep-request',thread_id:ids.c,state:'pending',method:'item/tool/requestUserInput'};
+   deliver({threads:[{id:ids.c,title:'Waiting question',messages:[]}],pending:[request]});
+   const pendingRow=w.document.querySelector(`[data-session="${ids.c}"]`);
+   const open=()=>w.document.getElementById('shell-settings').click(),close=()=>w.document.querySelector('[aria-label="Đóng cài đặt"]').click();
+   open();
+   const section=w.document.querySelector('.settings-notifications'),status=section.querySelector('[role=status]');
+   const questions=section.querySelector('#settings-notifications-questions'),completions=section.querySelector('#settings-notifications-completions');
+   assert(questions.disabled&&completions.disabled,'controls wait for authenticated server preferences');
+   assert.equal(section.getAttribute('aria-busy'),'true');await tick();
+   assert.equal(questions.checked,android);assert.equal(completions.checked,android,'server supplies platform defaults');
+   assert.equal(questions.getAttribute('role'),'switch');assert.equal(questions.getAttribute('aria-checked'),String(android));
+   assert.equal(questions.labels[0].textContent,'Câu hỏi và yêu cầu duyệt');
+   assert.equal(completions.labels[0].textContent,'Hoàn thành tác vụ');
+   assert.equal(section.getAttribute('aria-labelledby'),'settings-notifications-title');
+   if(android){const link=section.querySelector('a');assert.equal(link.textContent,'Quyền thông báo của hệ thống');assert.equal(link.href,'cockdex://settings/notifications');}
+   questions.click();assert(questions.disabled&&completions.disabled);assert.equal(status.textContent,'Đang lưu…');
+   assert.deepEqual(patches.at(-1),{questions:!android});release();await tick();
+   assert.equal(questions.checked,!android);assert.equal(completions.checked,android,'question preference is independent');
+   completions.click();assert.deepEqual(patches.at(-1),{completions:!android});release();await tick();
+   assert.equal(questions.checked,!android);assert.equal(completions.checked,!android);
+   fail=true;questions.click();release();await tick();
+   assert.equal(questions.checked,!android,'failed write restores last server-saved value');
+   assert.equal(completions.checked,!android);assert(status.textContent.includes('Không lưu được'));assert(!questions.disabled);
+   assert.equal(w.document.querySelector(`[data-session="${ids.c}"]`),pendingRow,'notification switches do not remove pending question badges');
+   assert(pendingRow.textContent.includes('Cần trả lời'));
+   saved={questions:android,completions:!android};close();await navigationIdle(w);open();await tick();
+   assert.equal(reads.length,2,'reopen reads current server state instead of localStorage');
+   assert.equal(questions.checked,android);assert.equal(completions.checked,!android);
+  }finally{dom.window.close();}
+ }
+ const {dom,w}=setup();
+ try{
+  w.fetch=async()=>({ok:true,json:async()=>({})});
+  w.monitorControl.notificationSettings=async()=>{throw new Error('Chưa kết nối thiết bị.');};
+  const open=w.document.getElementById('shell-settings');open.click();await tick();
+  const section=w.document.querySelector('.settings-notifications');
+  assert(section.textContent.includes('Chưa kết nối thiết bị.'));
+  assert([...section.querySelectorAll('input')].every(input=>input.disabled),'failed first read must not turn guessed defaults into writable preferences');
+  w.document.querySelector('[aria-label="Đóng cài đặt"]').click();
+  await navigationIdle(w);
+  w.monitorControl.notificationSettings=async()=>({questions:true,completions:false});open.click();await tick();
+  assert.equal(section.querySelector('#settings-notifications-questions').checked,true);
+  assert.equal(section.querySelector('#settings-notifications-completions').checked,false);
+  assert([...section.querySelectorAll('input')].every(input=>!input.disabled),'reopen retries the server after a failed read');
+ }finally{dom.window.close();}
+}
+async function navigationTransitions(){
+ const move=async(w,direction)=>{const changed=new Promise(resolve=>w.addEventListener('popstate',resolve,{once:true}));w.history[direction]();await changed;await navigationIdle(w);};
+ for(const mode of ['wall','rows']){
+  const {dom,w}=setup(true);
+  try{
+   const d=w.document;
+   w.fetch=async url=>({ok:true,json:async()=>new URL(url,w.location).pathname==='/api/session'?{session:{id:new URL(url,w.location).searchParams.get('id'),title:'Loaded detail',status:'done',accounts:[]},history_entries:[],history_before:0,history_version:'v1',entries_seen:0,tool_count:0,requests:[]}:({})});
+   w.eval(fs.readFileSync(root+'chat-filters.js','utf8'));w.chatShell.update(structuredClone(base));
+   Object.assign(w.T.settings,{view:mode,density:'medium',source:'all',search:'Build',sort:'title'});
+   for(const name of ['view','density','source','search','sort'])d.getElementById(name).value=w.T.settings[name];
+   d.getElementById('view').dispatchEvent(new w.Event('change',{bubbles:true}));
+   const project=d.getElementById('chat-filter-project');project.value='value:d:/project';project.dispatchEvent(new w.Event('change',{bubbles:true}));
+   const overview=d.getElementById('overview-workspace'),scroller=overview.querySelector('.overview-content'),list=overview.querySelector('.overview-list'),card=overview.querySelector(`[data-session="${ids.a}"]`);
+   assert(card);scroller.scrollTop=327;overview.scrollTop=77;list.scrollTop=91;const feed=card.querySelector('.feed');if(feed)feed.scrollTop=43;
+   const initialLength=w.history.length;card.click();await navigationIdle(w);
+   assert(overview.hidden);assert.equal(w.history.length,initialLength+1);assert.equal(w.location.hash,'#s='+ids.a);
+   await move(w,'back');
+   assert(!overview.hidden,`${mode}: actual browser Back restores all sessions`);assert.equal(overview.dataset.view,mode);
+   assert.equal(w.T.settings.source,'all');assert.equal(w.T.settings.search,'Build');assert.equal(w.T.settings.sort,'title');
+   assert.equal(project.value,'value:d:/project');assert.equal(scroller.scrollTop,327,'restore the real .overview-content scroll container');assert.equal(overview.scrollTop,77);assert.equal(list.scrollTop,91);
+   if(feed)assert.equal(overview.querySelector(`[data-session="${ids.a}"] .feed`).scrollTop,43);
+   assert.equal(w.history.length,initialLength+1,'popstate does not create a new route');
+   await move(w,'forward');assert(overview.hidden);assert.equal(w.T.getSelected(),ids.a);
+   const chatKey=w.history.state.cockdexNav.key;
+   d.getElementById('shell-settings').click();assert(d.getElementById('shell-settings-dialog').open);
+   await move(w,'back');assert(!d.getElementById('shell-settings-dialog').open);assert.equal(w.history.state.cockdexNav.key,chatKey);assert(overview.hidden);
+   await move(w,'forward');assert(d.getElementById('shell-settings-dialog').open,'forward reopens exactly its own settings layer');
+   assert(w.CockdexNavigation.back());assert(w.CockdexNavigation.back(),'rapid Back is absorbed until popstate');await navigationIdle(w);
+   assert.equal(w.history.state.cockdexNav.key,chatKey);assert(!d.getElementById('shell-settings-dialog').open);
+   d.getElementById('shell-chat-info').click();assert(d.querySelector('.shell-info-dialog').open);
+   assert(w.CockdexNavigation.back());await navigationIdle(w);assert(!d.querySelector('.shell-info-dialog').open);assert.equal(w.T.getSelected(),ids.a);
+   d.getElementById('sidebar-open').click();assert(d.querySelector('.app-shell').classList.contains('sidebar-open'));
+   await move(w,'back');assert(!d.querySelector('.app-shell').classList.contains('sidebar-open'));assert.equal(w.history.state.cockdexNav.key,chatKey);
+   w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
+   w.eval('openChatImage("/api/control/chat-image?id='+ids.a+'&entry=1&image=0","QA image")');
+   assert(w.CockdexNavigation.back());assert(w.CockdexNavigation.back());await navigationIdle(w);
+   assert(!d.querySelector('.chat-image-viewer').open);assert.equal(w.history.state.cockdexNav.key,chatKey);
+   assert(w.CockdexNavigation.back());await navigationIdle(w);assert(!overview.hidden);
+   const filters=overview.querySelector('.view-options-filter');filters.click();assert(d.querySelector('.view-options-panel').open);
+   await move(w,'back');assert(!d.querySelector('.view-options-panel').open);assert.equal(filters.getAttribute('aria-expanded'),'false');assert(!overview.hidden);
+   assert.equal(w.CockdexNavigation.back(),false,'the Cockdex root never traverses into another origin or exits through WebView history');
+  }finally{dom.window.close();}
+ }
+ const {dom,w}=setup(false,'http://127.0.0.1:8765/#control='+ids.a);
+ try{
+  w.chatShell.update(structuredClone(base));assert.equal(w.T.getSelected(),ids.a);
+  assert(w.CockdexNavigation.back());await navigationIdle(w);
+  assert(!w.document.getElementById('overview-workspace').hidden,'notification deep link has an owned all-sessions parent');
+  assert.equal(w.CockdexNavigation.back(),false);
+  w.chatShell.choose(ids.a);const firstKey=w.history.state.cockdexNav.key;
+  const hashChanged=new Promise(resolve=>w.addEventListener('hashchange',resolve,{once:true}));w.location.hash='control='+ids.b;await hashChanged;await navigationIdle(w);
+  assert.equal(w.T.getSelected(),ids.b,'external notification hash opens its exact chat');
+  await move(w,'back');assert.equal(w.T.getSelected(),ids.a);assert.equal(w.history.state.cockdexNav.key,firstKey,'one Back returns to prior route without a duplicated notification hash entry');
+  for(const request of ['same-question','new-question','new-question']){
+   const changed=new Promise(resolve=>w.addEventListener('hashchange',resolve,{once:true}));
+   w.location.hash='control='+ids.a+'&request='+request;await changed;await navigationIdle(w);
+   assert.equal(w.history.state?.cockdexNav?.key,firstKey,'same-chat notification hash is coalesced into its existing owned route');
+  }
+  await move(w,'back');assert(!w.document.getElementById('overview-workspace').hidden,'one browser Back after repeated same-chat notifications returns to overview');
+ }finally{dom.window.close();}
+}
 async function fullControllerIntegration(){
  const dom=new JSDOM(html,{url:'http://127.0.0.1:8765/#control='+ids.c,runScripts:'dangerously',pretendToBeVisual:true}),w=dom.window;
  const style=w.document.createElement('style');style.textContent=css;w.document.head.append(style);
- w.scrollTo=()=>{};w.matchMedia=()=>({matches:false,addEventListener(){}});w.HTMLElement.prototype.scrollIntoView=()=>{};
+ const shellMedia=new w.EventTarget();shellMedia.matches=false;
+ w.scrollTo=()=>{};w.matchMedia=query=>query==='(max-width:760px)'?shellMedia:{matches:false,addEventListener(){}};w.HTMLElement.prototype.scrollIntoView=()=>{};
+ const preferenceRequests=[];let preferenceState={questions:false,completions:false};
  let calls=0,current={version:1,connected:true,threads:[{id:ids.c,title:'Interactive chat',cwd:'D:/Interactive',status:'running',messages:[{id:'message',role:'assistant',text:'Hello **Codex**'}]}],pending:[{key:'question',thread_id:ids.c,state:'pending',method:'item/tool/requestUserInput',params:{questions:[{id:'q1',question:'Choose a direction?',options:[{label:'A'},{label:'B'}]}]}}]};
  w.fetch=async(url,options={})=>{
   calls++;
   if(url.endsWith('/status'))return{ok:true,json:async()=>({local:true,authenticated:true,csrf:'csrf'})};
+  if(url.endsWith('/notification-preferences')){preferenceRequests.push(options);if(options.body)preferenceState={...preferenceState,...JSON.parse(options.body)};return{ok:true,json:async()=>structuredClone(preferenceState)};}
   if(options.body)return{ok:true,json:async()=>({accepted:true})};
   const query=new URL(url,w.location.href).searchParams;
   return{ok:true,json:async()=>query.get('version')===String(current.version)?{version:current.version,unchanged:true}:structuredClone(current)};
@@ -244,6 +464,13 @@ async function fullControllerIntegration(){
   const composer=host.querySelector('.control-composer'),context=composer.querySelector('.shell-composer-context');
   assert(context);assert.equal(context.querySelector('.composer-folder').textContent,'Interactive');
   assert.equal(context.querySelector('.composer-folder').title,'D:/Interactive','composer displays actual project metadata');
+  const ownedChatKey=w.history.state.cockdexNav.key,requestFocus=[];
+  w.HTMLElement.prototype.scrollIntoView=function(){if(this.dataset.request)requestFocus.push(this.dataset.request);};
+  const notification=new Promise(resolve=>w.addEventListener('hashchange',resolve,{once:true}));
+  w.location.hash='control='+ids.c+'&request=question';await notification;await navigationIdle(w);
+  assert.equal(w.history.state.cockdexNav.key,ownedChatKey,'same-chat notification coalesces when the real controller handles the hash first');
+  current.version++;d.dispatchEvent(new w.Event('visibilitychange'));await tick();
+  assert(requestFocus.includes('question'),'same-chat hash coalescing preserves the exact controller request target');
   free.value='Keep typed answer';free.focus();
   const observer=new w.MutationObserver(()=>{});observer.observe(form,{attributes:true,characterData:true,childList:true,subtree:true});
   d.dispatchEvent(new w.Event('visibilitychange'));await tick();
@@ -267,7 +494,35 @@ async function fullControllerIntegration(){
   const close=[...d.querySelectorAll('.control-bar button')].find(button=>button.textContent==='Đóng');close.click();await tick();
   assert.equal(host.querySelector('.control-main')!==null,true,'closing pairing returns same controller to selected chat');
   assert.equal(host.querySelector('.control-request'),form,'modal did not rebuild pending question');
-  assert(calls<20,'no recursive poll/mount request loop');
+  await navigationIdle(w);
+  w.monitorControl.pairPhone();await tick();assert(w.CockdexNavigation.back());await navigationIdle(w);
+  assert(d.querySelector('.control-overlay').hidden,'native Back closes pairing via the typed modal API');
+  assert.equal(host.querySelector('.control-request'),form);
+  const traverse=async direction=>{const done=new Promise(resolve=>w.addEventListener('popstate',resolve,{once:true}));w.history[direction]();await done;await navigationIdle(w);};
+  d.getElementById('shell-settings').click();assert(d.getElementById('shell-settings-dialog').open);
+  const exactPairRequest='a'.repeat(64);w.monitorControl.pairPhone(exactPairRequest);await tick();assert.equal(w.history.state.cockdexNav.overlay,'pair');
+  assert.equal(w.history.state.cockdexNav.target,exactPairRequest);assert(!d.getElementById('shell-settings-dialog').open,'a new pairing modal closes the blocking native settings top layer');
+  await traverse('back');assert(d.querySelector('.control-overlay').hidden,'browser Back closes pairing only');assert.equal(w.T.getSelected(),ids.c);
+  await traverse('forward');assert(!d.querySelector('.control-overlay').hidden,'browser Forward restores pairing without adding history');
+  assert.equal(w.history.state.cockdexNav.target,exactPairRequest,'pairing Forward preserves the exact original pending request');
+  assert([...d.querySelectorAll('.control-pair button')].some(button=>button.textContent==='Xem tất cả yêu cầu'&&!button.hidden),'forward restored the targeted pairing view');
+  assert(w.CockdexNavigation.back());await navigationIdle(w);
+  w.monitorControl.newChat();await tick();assert.equal(w.history.state.cockdexNav.overlay,'create');assert(w.CockdexNavigation.back());assert(w.CockdexNavigation.back());await navigationIdle(w);
+  assert(d.querySelector('.control-overlay').hidden,'native Back closes new-chat modal only');assert.equal(w.T.getSelected(),ids.c);
+  assert(calls<60,'no recursive poll/mount request loop after modal transitions');
+  preferenceRequests.length=0;
+  assert.deepEqual(JSON.parse(JSON.stringify(await w.monitorControl.notificationSettings())),{questions:false,completions:false});
+  assert.deepEqual(JSON.parse(JSON.stringify(await w.monitorControl.notificationSettings({questions:true}))),{questions:true,completions:false});
+  assert.equal(preferenceRequests[0].method,'GET');assert.equal(preferenceRequests[1].method,'POST');
+  assert.equal(preferenceRequests[1].headers['X-Monitor-CSRF'],'csrf');
+  assert.equal(preferenceRequests[1].credentials,'same-origin');assert.equal(preferenceRequests[1].cache,'no-store');
+  assert.equal(JSON.parse(preferenceRequests[1].body).questions,true);assert(!Object.hasOwn(JSON.parse(preferenceRequests[1].body),'completions'));
+  assert(w.CockdexNavigation.back());await navigationIdle(w);assert(!d.getElementById('overview-workspace').hidden);
+  const rootKey=w.history.state.cockdexNav.key;shellMedia.matches=true;shellMedia.dispatchEvent(new w.Event('change'));
+  d.getElementById('sidebar-open').click();assert(d.querySelector('.app-shell').classList.contains('sidebar-open'));
+  w.monitorControl.pairPhone();await tick();assert(!d.querySelector('.app-shell').classList.contains('sidebar-open'),'pairing replaces and closes the drawer layer');
+  assert(w.CockdexNavigation.back());await navigationIdle(w);assert.equal(w.history.state.cockdexNav.key,rootKey);assert(!d.getElementById('overview-workspace').hidden);
+  assert.equal(w.CockdexNavigation.back(),false,'pairing from drawer returns directly to its original overview');
   await tick();
  }finally{dom.window.close();}
 }
@@ -286,4 +541,63 @@ async function keyboardAnswerRegression(){
   assert.equal(scrolls,1,'deferred scroll cannot pull focus back after user changes fields');
  }finally{dom.window.close();}
 }
-keyboardAnswerRegression().then(settingsUpdates).then(fullControllerIntegration).then(()=>console.log('PASS chat shell: zero unchanged DOM writes; stable sidebar/focus/drafts; responsive drawer/keyboard; update settings/platform links/unsafe URL rejection; actual controller deep link/request/markdown/modal return; no polling loop.')).catch(error=>{console.error(error);process.exitCode=1;});
+async function mediumCardHistory(){
+ const {dom,w}=setup();
+ try{
+  const data=structuredClone(base),session=data.sessions[0],requests=[];
+  session.local=true;
+  session.entries_seen=6;
+  session.conversation_preview.forEach((entry,i)=>entry.sequence=5+i);
+  session.timeline=[];
+  const item=(sequence,text)=>({sequence,kind:'assistant',text,timestamp:now+sequence});
+  const pages={
+   tail:{before:4,end:6,entries:[item(5,'Message five'),item(6,'Message six')]},
+   4:{before:2,end:4,entries:[item(3,'Message three'),item(4,'Message four')]},
+   2:{before:0,end:2,entries:[item(1,'Message one'),item(2,'Message two')]},
+  };
+  w.fetch=async url=>{
+   const request=new w.URL(url,w.location.origin);
+   assert.equal(request.pathname,'/api/history');
+   const cursor=request.searchParams.get('before')||'tail';
+   requests.push(cursor);
+   return {ok:true,json:async()=>({...pages[cursor],history_version:['fixture'],entries_seen:6})};
+  };
+  const tick=()=>new Promise(resolve=>w.setTimeout(resolve,0));
+  w.T.setPage('overview');
+  w.chatShell.update(data);
+  const card=w.document.querySelector(`#overview-collection [data-session="${ids.a}"]`);
+  const feed=card.querySelector('.feed');
+  assert(card.classList.contains('medium'));
+  assert.deepEqual(requests,[],'cards do not fetch history in the background before interaction');
+  feed.dispatchEvent(new w.Event('pointerenter'));
+  await tick();
+  assert.deepEqual(requests,['tail'],'hover buffers the newest page once');
+  feed.scrollTop=220;
+  const wheel=()=>feed.dispatchEvent(new w.WheelEvent('wheel',{deltaY:-50,bubbles:true}));
+  wheel();
+  await tick();
+  assert(feed.textContent.includes('Message six'));
+  assert.equal(card.querySelector('.feed'),feed);
+  assert.deepEqual(requests,['tail','4'],'first upward gesture consumes the buffered tail and buffers older history');
+  feed.scrollTop=250;
+  wheel();
+  await tick();
+  assert(feed.textContent.includes('Message three'),'an older page is visible before scrolling to zero');
+  assert.equal(card.querySelector('.feed'),feed,'prepending history keeps the wheel target');
+  assert.deepEqual(requests,['tail','4','2'],'each cursor is requested only once');
+  feed.scrollTop=120;
+  const touch=(name,clientY)=>{
+   const event=new w.Event(name);
+   Object.defineProperty(event,'touches',{value:[{clientY}]});
+   feed.dispatchEvent(event);
+  };
+  touch('touchstart',10);
+  touch('touchmove',50);
+  await tick();
+  assert(feed.textContent.includes('Message one'),'a touch drag also loads older history');
+  wheel();
+  await tick();
+  assert.deepEqual(requests,['tail','4','2'],'reaching the beginning stops pagination');
+ }finally{dom.window.close();}
+}
+baseRegressions().then(keyboardAnswerRegression).then(settingsUpdates).then(nativeAndroidUpdates).then(agentPanel).then(notificationPreferences).then(navigationTransitions).then(fullControllerIntegration).then(mediumCardHistory).then(()=>console.log('PASS chat shell: browser/native route Back restores exact overview/filter/scroll, Agent panel/child navigation, native Android APK updates, notification preferences, stable rendering and controller integration.')).catch(error=>{console.error(error);process.exitCode=1;});

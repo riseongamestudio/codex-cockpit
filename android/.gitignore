@@ -5,3 +5,4 @@ signing.properties
 *.jks
 *.keystore
 .idea/
+app/google-services.json

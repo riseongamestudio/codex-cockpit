@@ -20,10 +20,47 @@ metadata = {DESKTOP: {'desktop': True}, SHARED: {'desktop': False}, QUEUE: {'des
 
 class EmptyRelay:
     def pending(self): return {'alive':False,'pending':[]}
+    def features(self): return {'alive':False}
+
+
+with tempfile.TemporaryDirectory() as folder:
+    class ConfiguredOfflineRelay(EmptyRelay):
+        def readiness(self): return {'code': 'desktop_reload_required', 'reason': 'Fixture native relay needs reload'}
+    class CarrierMustNotRun:
+        def capabilities(self, *_): raise AssertionError('Never substitute a carrier chat for configured human input')
+        def send(self, *_): raise AssertionError('Never delegate human input on native integration failure')
+    gateway = ExternalControl(folder, folder, 'unused.exe', metadata.get,
+                              desktop=CarrierMustNotRun(), relay=ConfiguredOfflineRelay())
+    state = gateway.capabilities(DESKTOP)
+    assert not state['can_send'] and state['transport'] == 'desktop-native'
+    assert state['integration_status'] == 'desktop_reload_required'
+    try:
+        gateway.perform({'action': 'send', 'thread_id': DESKTOP, 'transport': 'desktop-native',
+                         'text': 'Do not delegate this', 'operation_id': str(uuid.uuid4())})
+    except ControlError as error:
+        assert 'needs reload' in str(error)
+    else:
+        raise AssertionError('Offline native transport accepted a human message')
+
+class CompletionNotifier:
+    def __init__(self): self.calls=[]
+    def show_completed(self, *args): self.calls.append(args)
+
+with tempfile.TemporaryDirectory() as folder:
+    import time
+    rows=[]; notifier=CompletionNotifier()
+    gateway=ExternalControl(folder,folder,'unused.exe',metadata.get,notifier=notifier,
+                            relay=EmptyRelay(),completion_reader=lambda:rows)
+    rows.append({'thread_id':DESKTOP,'turn_id':'finished-turn','at':time.time()-60,'title':'Old task','body':'Old result'})
+    gateway.notify_completed(); assert not notifier.calls, 'Startup must not alert old completed chats'
+    rows.append({'thread_id':DESKTOP,'turn_id':'new-finished-turn','at':time.time(),'title':'New task','body':'Final result'})
+    gateway.notify_completed(); gateway.notify_completed()
+    assert len(notifier.calls)==1 and notifier.calls[0][3]=='Final result'
 
 class Relay:
     def __init__(self, rows): self.rows=copy.deepcopy(rows);self.calls=[];self.reads=0;self.error=None
     def pending(self): self.reads+=1;return {'alive':True,'pending':copy.deepcopy(self.rows)}
+    def features(self): return {'alive':True}
     def respond(self, body):
         self.calls.append(copy.deepcopy(body))
         if self.error: raise self.error
@@ -176,6 +213,41 @@ with tempfile.TemporaryDirectory() as directory:
     assert len(relay.calls)==1,'A replaced engine cannot accept an old opaque request key'
 
 with tempfile.TemporaryDirectory() as directory:
+    form = {**native(), 'method': 'mcpServer/elicitation/request', 'params': {
+        'mode': 'form', 'requestedSchema': {'type': 'object', 'required': ['single', 'multi'], 'properties': {
+            'single': {'type': 'string', 'oneOf': [{'const': 'raw', 'title': 'Visible label'}]},
+            'multi': {'type': 'array', 'minItems': 1, 'maxItems': 1, 'items': {'type': 'string', 'enum': ['a', 'b']}}}}}}
+    desktop, cli, relay = Desktop(), Cli(), Relay([form])
+    gateway = ExternalControl(directory, directory, 'unused.exe', metadata.get, desktop=desktop, cli=cli, relay=relay)
+    key = gateway.snapshot()['pending'][0]['key']
+    for content in ({'single': 'Visible label', 'multi': ['a']}, {'single': 'raw', 'multi': ['a', 'b']},
+                    {'single': 'raw', 'multi': []}, {'single': 'raw', 'multi': ['unknown']}):
+        command = payload(action='respond', transport='desktop-relay', request_key=key,
+                          response={'action': 'accept', 'content': content})
+        rejected(lambda: gateway.perform(command), 400)
+        assert command['operation_id'] not in gateway.operations
+        assert not relay.calls, 'Updated gateway validates exact choice and bounds before a potentially older frozen helper'
+    valid = {'action': 'accept', 'content': {'single': 'raw', 'multi': ['b']}}
+    gateway.perform(payload(action='respond', transport='desktop-relay', request_key=key, response=valid))
+    assert relay.calls[0]['response'] == valid
+    titled = copy.deepcopy(form)
+    titled['request_instance'] = 'titled-multi-instance'
+    titled['params']['requestedSchema']['properties']['multi']['items'] = {'anyOf': [{'const': 'b', 'title': 'Choice B'}]}
+    relay.rows = [titled]
+    gateway.refresh_relay(force=True)
+    pending = gateway.relay_pending()[0]
+    assert pending['supports_titled_multi_select'] is False
+    command = payload(action='respond', transport='desktop-relay', request_key=pending['key'], response=valid)
+    rejected(lambda: gateway.perform(command), 409)
+    assert len(relay.calls) == 1 and command['operation_id'] not in gateway.operations
+    original_pending = relay.pending
+    relay.pending = lambda: {**original_pending(), 'supports_titled_multi_select': True}
+    gateway.refresh_relay(force=True)
+    assert gateway.relay_pending()[0]['supports_titled_multi_select'] is True
+    gateway.perform(command)
+    assert len(relay.calls) == 2 and relay.calls[-1]['response'] == valid
+
+with tempfile.TemporaryDirectory() as directory:
     desktop,cli,relay=Desktop(),Cli(),Relay([native()])
     gateway=ExternalControl(directory,directory,'unused.exe',metadata.get,desktop=desktop,cli=cli,relay=relay)
     key=gateway.snapshot()['pending'][0]['key'];relay.error=RelayError('Synthetic uncertain write',504)
@@ -185,4 +257,80 @@ with tempfile.TemporaryDirectory() as directory:
     rejected(lambda:restarted.perform(command))
     assert len(relay.calls)==1 and not desktop.calls and not cli.calls,'An uncertain approval never retries or falls back to a chat message'
 
-print('PASS external gateway: startup isolation, durable dedupe/unknown guard, exact native relay identity, no synthetic ownership, engine replacement, raw Desktop sends and no fallback')
+for mode, schema, content, capability in [
+    ('openai/form', {'type': 'object', 'properties': {}}, {}, None),
+    ('openaiForm', {'type': 'object', 'properties': {'enabled': {'type': 'boolean'}}, 'required': ['enabled']}, {'enabled': False}, None),
+    ('openai/form', {'type': 'object', 'properties': {'value': {'type': ['string', 'null']}}}, {'value': None}, 'supports_extended_forms'),
+    ('url', None, None, 'supports_url_elicitation'),
+]:
+    with tempfile.TemporaryDirectory() as directory:
+        params = {'mode': mode, 'message': 'Owned capability fixture', 'serverName': 'owned-fixture'}
+        if mode == 'url': params.update(url='https://example.test/authorize', elicitationId='owned-url')
+        else: params['requestedSchema'] = schema
+        request = {**native(), 'method': 'mcpServer/elicitation/request', 'params': params}
+        relay = Relay([request])
+        gateway = ExternalControl(directory, directory, 'unused.exe', metadata.get, desktop=Desktop(), cli=Cli(), relay=relay)
+        gateway.refresh_relay(force=True)
+        pending, = gateway.relay_pending()
+        answer = {'action': 'accept', **({} if mode == 'url' else {'content': content})}
+        command = payload(action='respond', transport='desktop-relay', request_key=pending['key'], response=answer)
+        if capability:
+            rejected(lambda: gateway.perform(command), 409)
+            assert command['operation_id'] not in gateway.operations and not relay.calls
+            original_pending = relay.pending
+            relay.pending = lambda: {**original_pending(), capability: True}
+            gateway.refresh_relay(force=True)
+        gateway.perform(command)
+        assert len(relay.calls) == 1 and relay.calls[0]['response'] == answer
+
+from desktop_questions import desktop_question
+
+with tempfile.TemporaryDirectory() as directory:
+    desktop, cli, relay = Desktop(), Cli(), Relay([])
+    prompt = desktop_question(DESKTOP, 'question-turn', {'type': 'AgentMessage', 'id': 'call_native',
+                           'questions': [{'title': 'Choose native answer', 'options': ['A', 'B']}]})
+    native_snapshot = relay.pending
+    relay.pending = lambda *a, **k: {**native_snapshot(*a, **k), 'async_questions': True, 'alive': True}
+    calls = []
+    relay.respond_question = lambda request, response: calls.append((request, response)) or {'submitted': True, 'epoch': 'fixture'}
+    gateway = ExternalControl(directory, directory, 'unused.exe', metadata.get, desktop=desktop,
+                              cli=cli, relay=relay, question_reader=lambda *a, **k: [prompt])
+    row, = gateway.snapshot()['pending']
+    assert row['transport'] == 'desktop-async-relay'
+    response = {'answers': {row['params']['questions'][0]['id']: {'answers': ['B']}}}
+    command = payload(action='respond', transport='desktop-async-relay', request_key=row['key'], response=response)
+    result = gateway.perform(command)
+    assert result['submitted'] and len(calls) == 1 and not desktop.calls and not cli.calls
+    assert calls[0][0]['key'] == prompt['key'] and calls[0][1] == response
+    assert gateway.perform(command) == result and len(calls) == 1
+    skip_command = payload(action='respond', transport='desktop-async-relay', request_key=row['key'], response={'answers': {}})
+    skipped = gateway.perform(skip_command)
+    assert skipped['client_dismissed'] and len(calls) == 1, 'Skip is a client dismissal, never a delegated or blank native message'
+    assert gateway.relay_pending() == []
+
+with tempfile.TemporaryDirectory() as directory:
+    desktop, cli, relay = Desktop(), Cli(), Relay([])
+    prompt = desktop_question(DESKTOP, 'question-turn', {'type': 'AgentMessage', 'id': 'call_first',
+                           'questions': [{'title': 'Pick a color', 'options': ['Blue', 'Green']}]})
+    questions = [prompt]
+    def reader(thread_id=None, verify=False):
+        return [row for row in questions if thread_id in (None, row['thread_id'])]
+
+    gateway = ExternalControl(directory, directory, 'unused.exe', metadata.get, desktop=desktop,
+                              cli=cli, relay=relay, question_reader=reader)
+    pending, = gateway.snapshot()['pending']
+    assert pending['transport'] == 'desktop-question'
+    key = pending['key']
+    choice, = pending['params']['questions']
+    response = {'answers': {choice['id']: {'answers': ['Green']}}}
+    rejected(lambda: gateway.perform(payload(SHARED, 'respond', 'desktop-question', request_key=key, response=response)))
+    rejected(lambda: gateway.perform(payload(action='respond', transport='desktop-relay', request_key=key, response=response)))
+    command = payload(action='respond', transport='desktop-question', request_key=key, response=response)
+    rejected(lambda: gateway.perform(command), 409)
+    assert gateway.snapshot()['pending'][0]['state'] == 'pending'
+    assert not desktop.calls and not relay.calls and not cli.calls
+    questions.clear()
+    gateway.refresh_relay(force=True)
+    assert gateway.snapshot()['pending'] == []
+
+print('PASS external gateway: read-only Desktop questions, durable deduplication, exact native relay identity, engine replacement and raw Desktop sends')

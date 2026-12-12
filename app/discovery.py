@@ -10,6 +10,7 @@ import socket
 import threading
 from urllib.parse import urlsplit
 import uuid
+from app_paths import app_data
 
 SERVICE_TYPE = "_codexcockpit._tcp.local."
 PROTOCOL_VERSION = 1
@@ -154,13 +155,14 @@ def _proxy_origin(value):
         return None
 
 
-def connection_info(port=8765, proxy_hosts=(), folder=None, name=None, server_id=None):
+def connection_info(port=8765, proxy_hosts=(), folder=None, name=None, server_id=None, addresses=None):
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise ValueError("Invalid backend port")
-    folder = folder or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "CodexPoolMonitor"
+    folder = folder or app_data()
     label = str(name if name is not None else socket.gethostname())
-    label = "".join(character for character in label if character.isprintable())[:64] or "Codex Cockpit"
-    origins = ["http://" + address + ":" + str(port) for address in get_private_ipv4s()]
+    label = "".join(character for character in label if character.isprintable())[:64] or "Cockdex"
+    origins = ["http://" + address + ":" + str(port) for address in
+               (get_private_ipv4s() if addresses is None else addresses) if _usable_ipv4(address)]
     origins += sorted({origin for value in proxy_hosts if (origin := _proxy_origin(value))})
     return {"server_id": str(uuid.UUID(server_id)) if server_id else stable_server_id(folder), "name": label, "protocol": PROTOCOL_VERSION,
             "origins": list(dict.fromkeys(origins))}
@@ -188,9 +190,10 @@ def txt_properties(info):
 
 class DiscoveryAdvertiser:
     """One mDNS responder lifecycle; no periodic scans, shell commands, or browser work."""
-    def __init__(self, folder, port=8765, proxy_hosts=(), name=None, server_id=None, on_addresses_changed=None):
+    def __init__(self, folder, port=8765, proxy_hosts=(), name=None, server_id=None, on_addresses_changed=None, address_provider=None):
         self.folder, self.port, self.proxy_hosts, self.name = folder, port, tuple(proxy_hosts), name
         self.server_id = server_id
+        self.address_provider = address_provider
         self.on_addresses_changed = on_addresses_changed
         self.error = ""
         self._stop = threading.Event()
@@ -220,13 +223,14 @@ class DiscoveryAdvertiser:
                 try:
                     if self.on_addresses_changed:
                         self.on_addresses_changed()
-                    info = connection_info(self.port, self.proxy_hosts, self.folder, self.name, self.server_id)
+                    info = connection_info(self.port, self.proxy_hosts, self.folder, self.name, self.server_id,
+                                           addresses=self.address_provider() if self.address_provider else None)
                     addresses = [urlsplit(origin).hostname for origin in info["origins"]
                                  if origin.startswith("http://") and _usable_ipv4(urlsplit(origin).hostname)
                                  and ipaddress.IPv4Address(urlsplit(origin).hostname) not in _TAILSCALE]
                     if addresses:
                         label = re.sub(r"[^a-zA-Z0-9_-]", "-", info["name"])[:30]
-                        service = ServiceInfo(SERVICE_TYPE, "Codex Cockpit " + label + "-" + info["server_id"][:8] + "." + SERVICE_TYPE,
+                        service = ServiceInfo(SERVICE_TYPE, "Cockdex " + label + "-" + info["server_id"][:8] + "." + SERVICE_TYPE,
                                               addresses=[socket.inet_aton(value) for value in addresses], port=self.port,
                                               properties=txt_properties(info), server="cockpit-" + info["server_id"] + ".local.")
                         responder = Zeroconf(interfaces=addresses, ip_version=IPVersion.V4Only)
@@ -236,7 +240,7 @@ class DiscoveryAdvertiser:
                     self._refresh.wait()
                 except Exception:
                     self.error = "LAN discovery is unavailable; saved connections still work."
-                    logging.exception("Could not advertise Codex Cockpit on the current LAN")
+                    logging.exception("Could not advertise Cockdex on the current LAN")
                     # A native address-change event or explicit refresh retries; never poll.
                     self._refresh.wait()
                 finally:
@@ -254,7 +258,7 @@ class DiscoveryAdvertiser:
                 self._refresh.clear()
         except Exception:
             self.error = "LAN discovery is unavailable; saved connections still work."
-            logging.exception("Could not advertise Codex Cockpit on the LAN")
+            logging.exception("Could not advertise Cockdex on the LAN")
         finally:
             _unsubscribe_address_changes(subscription)
 

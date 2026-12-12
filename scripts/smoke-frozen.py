@@ -1,5 +1,6 @@
 """Run the frozen backend against an empty temporary user profile, then stop it."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -35,19 +36,26 @@ with tempfile.TemporaryDirectory(prefix="codex-cockpit-smoke-") as profile:
             try:
                 with urllib.request.urlopen(base + "/", timeout=1) as response:
                     html = response.read().decode("utf-8")
-                assert "Codex Cockpit" in html, "Unexpected application HTML"
+                assert "Cockdex" in html, "Unexpected application HTML"
                 break
             except OSError:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Frozen backend did not become ready")
                 time.sleep(.2)
-        for asset in ("/chat-shell.js", "/chat-shell.css", "/control.js", "/control.css",
+        for asset in ("/chat-shell.js", "/chat-shell.css", "/form-fields.js", "/control.js", "/control.css",
                       "/view-options.js", "/view-options.css", "/accounts.js", "/accounts.css", "/chat-filters.js", "/chat-filters.css", "/monitor.svg", "/monitor.ico"):
             with urllib.request.urlopen(base + asset, timeout=5) as response:
                 assert response.status == 200 and response.read(), f"Missing asset {asset}"
         with urllib.request.urlopen(base + "/api/state", timeout=10) as response:
             state = json.load(response)
         assert isinstance(state, dict), "State API must return an object"
+        with urllib.request.urlopen(base + '/api/android-update', timeout=5) as response:
+            android = json.load(response)
+        assert android.get('available') and android.get('download_path') == '/download/Cockdex-android.apk', 'Missing packaged Android update'
+        with urllib.request.urlopen(urllib.request.Request(base + android['download_path'], headers={'Sec-Fetch-Site': 'cross-site'}), timeout=5) as response:
+            apk = response.read()
+            assert response.headers['Content-Type'] == 'application/vnd.android.package-archive'
+        assert len(apk) == android['size'] and hashlib.sha256(apk).hexdigest() == android['sha256'], 'Packaged APK bytes mismatch'
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(CookieJar()))
         login = urllib.request.Request(base + "/api/control/login", b"{}",
                                        {"Content-Type": "application/json", "Origin": base})
@@ -68,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix="codex-cockpit-smoke-") as profile:
         with ThreadPoolExecutor(max_workers=3) as previews:
             list(previews.map(preview, characters))
         print(json.dumps({"result": "PASS", "port": port, "pid": process.pid,
-                          "checks": ["frozen-backend", "empty-profile", "HTML", "static-assets", "state-API", "external-authenticated-capabilities-guard", "37-authenticated-pet-previews"]}))
+                          "checks": ["frozen-backend", "empty-profile", "HTML", "static-assets", "state-API", "signed-Android-update-bundle", "cross-site-public-APK-only", "external-authenticated-capabilities-guard", "37-authenticated-pet-previews"]}))
     finally:
         if process.poll() is None:
             process.terminate()

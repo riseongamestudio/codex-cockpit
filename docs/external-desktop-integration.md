@@ -1,5 +1,52 @@
 # Existing Codex Desktop integration boundary
 
+## Cockdex questions through MCP
+
+`CockdexInput.exe` exposes `ask_user(thread_id, questions)` over MCP stdio.
+It waits for an authenticated human response in the existing Cockdex chat UI
+and returns that exact answer as the result of the original MCP tool call.
+It never sends a synthetic chat message or treats the answer as permission.
+The backend binds each question to its chat, request and operation identifiers;
+resolved, expired or mismatched replies are rejected. Empty `answers` means Skip.
+
+The helper requires the already-installed local integration key and backend.
+Register it as the `cockdex` MCP server with a 900-second tool timeout. Its
+instructions tell clients to use `ask_user` for Cockdex remote questions.
+The helper supports UTF-8 independently of Windows console codepages.
+
+This is a separate tool contract. Existing Desktop `request_user_input_async`
+questions remain read-only without an authoritative Desktop reply transport.
+Installing this helper does not retroactively convert those pending questions.
+Native approval support and actual phone verification must be reported separately.
+
+## Native runtime command approvals
+
+Cockdex can receive a `PermissionRequest` command hook from the bundled Codex
+Desktop runtime. The installed `desktop-permission-hook.ps1` posts the command,
+working directory, thread and turn to the local Cockdex backend. Cockdex verifies
+that the thread belongs to Desktop and displays the request in that thread on
+the paired phone. The waiting hook returns Codex's `allow` or `deny` result
+only after a decision from a paired device.
+
+This path covers requests that Codex sends to the configured `Bash`,
+`apply_patch`, `request_permissions`, and `mcp__…` hooks. Permission requests
+display the complete requested permissions and apply an explicit phone decision
+for the current turn. MCP requests display the tool name and the
+complete arguments object, including tools with no arguments. It does not carry async question replies or a request
+already displayed by the original Desktop dialog. Codex keeps its mandatory
+human checkpoints in the original approval flow even when a hook returns
+`allow`. The **Duyệt trên máy tính**
+action, disconnection and expiry all return to the regular Codex approval flow.
+The command hook waits for at most 75 seconds.
+
+Activation requires a local hook key and a `PermissionRequest` entry in the
+active Codex `hooks.json`. The entry points to the installed PowerShell script
+with an 85-second timeout and uses the pattern `^(Bash|apply_patch|request_permissions|mcp__.+)$`. Review it
+in **Settings → Hooks** in Codex Desktop. Disable the entry there to return to
+the regular Desktop approval flow. See the [Codex hook contract](https://learn.chatgpt.com/docs/hooks#permissionrequest).
+
+## App tools and relay
+
 The current Windows Desktop bridge is a local, version-sensitive app-tools
 named pipe. `app/external_desktop.py` uses only the endpoint published by the
 existing bridge registry (`codex-host.json`) or the process environment
@@ -32,7 +79,7 @@ Writes have an operation UUID. Accepted writes are returned once; transport
 loss becomes `delivery_unknown` and the same operation is locked until the
 caller inspects the selected Desktop chat. The adapter never retries a submitted
 write. Multiple registered Desktop pipes are rejected as ambiguous rather than
-guessed. The adapter keeps a bounded in-memory ledger; the Cockpit caller should
+guessed. The adapter keeps a bounded in-memory ledger; the Cockdex caller should
 persist its own operation receipt if it must survive restart.
 
 The official app-server contract does define ordinary input and approvals on a
@@ -78,4 +125,4 @@ and [Codex on mobile](https://learn.chatgpt.com/docs/mobile). That separate,
 supported route pairs the ChatGPT mobile app with the same-account Desktop host
 and supports sending, answering and approvals. Availability depends on account,
 workspace and rollout. This adapter does not activate Remote Control or reuse
-its credentials; Cockpit cannot claim those phone-app capabilities as its own.
+its credentials; Cockdex cannot claim those phone-app capabilities as its own.

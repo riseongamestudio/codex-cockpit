@@ -2,7 +2,7 @@
 
 `app/desktop_relay.py` is a tested, inactive transport prototype. It does not
 attach to the current Desktop, change its configuration, patch its installation,
-or claim that current Desktop approvals can already be answered from Cockpit.
+or claim that current Desktop approvals can already be answered from Cockdex.
 
 The relay starts one original engine with the original argument vector and
 inherited environment. It adds no initialize call or capabilities, clones no
@@ -12,7 +12,7 @@ protocol lines still pass through unchanged. No conversation transcript is saved
 
 ## Backend integration
 
-`RelayAdapter` reads only Cockpit's own active metadata, by default
+`RelayAdapter` reads only Cockdex's own active metadata, by default
 `%LOCALAPPDATA%/CodexCockpit/desktop-relay/active.json`. The registry contains an
 ephemeral loopback URL, random bearer key, relay epoch and process identifiers.
 It is created exclusively and removed on orderly shutdown. It is not an OpenAI
@@ -52,7 +52,7 @@ limit stops additional mirroring/remote answers while native forwarding continue
 
 ## Packaging and activation review
 
-The normal Cockpit binary uses `console=False`, so it cannot serve as an inherited
+The normal Cockdex binary uses `console=False`, so it cannot serve as an inherited
 stdio wrapper. `CodexDesktopRelay.spec` stages an optional `console=True` helper;
 it is included under `desktop-relay/` in the portable archive and never installs
 or activates itself as Desktop's CLI. A command prefix can have the shape:
@@ -89,11 +89,17 @@ Do not require a Windows parent-PID compatibility experiment for that Unix route
 For package updates, the frozen helper queries OS-assigned package identity on
 its bounded ancestor chain (`GetPackageFullName` and `GetPackagePathByFullName`).
 It selects `app/resources/codex.exe` only from the real OpenAI Codex package.
-This resolves the current original core without copying private metadata. If the
-package differs from the reviewed engine/hash, the new core runs with native
-passthrough and the public service feature; remote approval capability remains
-off until its plan is reviewed. The resolver was checked read-only against the
-currently installed Desktop and successfully returned its actual bundled core.
+This resolves the current original core without copying private metadata.
+For an already-enabled and reviewed integration with `autoUpdateBundledEngine`,
+an updated engine is verified automatically: schema compatibility for the Relay's
+native requests, responses and notifications, a fresh metadata-only initialize,
+an empty loaded-thread list, and Windows sandbox readiness. There are no model
+calls, auth copies or new permission grants. A successful check atomically updates
+the cached engine path/hash while retaining every existing review gate and setting.
+Ordinary compatible Codex updates require no manual path/hash edits. Optional
+new schema fields are accepted; incompatible protocol changes are reported.
+Disabled/unreviewed integrations remain disabled. Auxiliary explicit-stdio
+browser servers bypass these probes and never register as conversation owner.
 
 No app-local persistent setting for a local `codex_cli_command` was established
 by this inspection. A concrete future activation candidate is a stable installed
@@ -158,6 +164,19 @@ no claim of an executed CUA action is made. The optional passthrough variable in
 the installed CUA manifest is not evidence that it is a mandatory startup check.
 
 ## Verification
+
+### Public MCP launch context correction
+
+The inspected Desktop's bundled-MCP launch options are omitted for a custom CLI
+even when the wrapper launches the original core. A reviewed plan may set
+`preserveBundledMcpLaunchContext:true` to restore the same public
+`--plugin-mcp-launch-cwd` and `--mcp-launch-cwd` options. Restoration is limited to
+an engine resolved from the launching Desktop's OS package; existing per-tool
+overrides are retained. It uses that package's `cua_node/bin/node_repl.exe` and
+the inherited CODEX_HOME (or the normal user default), without private identity
+or pipe metadata. The resulting vector matched the live Desktop's launch vector
+on this machine. This corrects a verified startup difference; the installed
+candidate still requires live Edge plus remote approval validation after restart.
 
 ```text
 python tests/verify_desktop_relay.py

@@ -736,12 +736,12 @@ class NativePet:
         if not user.RegisterClassW(ctypes.byref(toolbar_class)):
             raise ctypes.WinError(ctypes.get_last_error())
         self.speech_toolbar = user.CreateWindowExW(0x80 | 0x08000000 | (8 if self.topmost else 0),
-            WINDOW_CLASS + '.SpeechToolbar', 'Codex Cockpit Pet Toolbar', 0x80000000,
+            WINDOW_CLASS + '.SpeechToolbar', 'Cockdex Pet Toolbar', 0x80000000,
             0, 0, 132, 36, self.hwnd, None, instance, None)
         if not self.speech_toolbar:
             raise ctypes.WinError(ctypes.get_last_error())
         self.panel = user.CreateWindowExW(0x80 | (8 if self.topmost else 0), WINDOW_CLASS + '.Controls',
-                                          'Codex Cockpit Quick Chat', 0x80000000,
+                                          'Cockdex Quick Chat', 0x80000000,
                                           0, 0, 132, 36, self.hwnd, None, instance, None)
         dpi_getter = getattr(user, 'GetDpiForWindow', None)
         self.panel_scale = (dpi_getter(self.hwnd) / 96) if dpi_getter else 1.0
@@ -1427,7 +1427,7 @@ class NativePet:
                 x = min(max(x, left), left + max(0, width - self.pixels))
                 y = min(max(y, top), top + max(0, height - self.pixels))
             extended = 0x80000 | 0x80 | 0x08000000 | (8 if self.topmost else 0)
-            self.hwnd = user.CreateWindowExW(extended, WINDOW_CLASS, 'Codex Cockpit Pet', 0x80000000,
+            self.hwnd = user.CreateWindowExW(extended, WINDOW_CLASS, 'Cockdex Pet', 0x80000000,
                                              x, y, self.pixels, self.pixels, None, None, instance, None)
             if not self.hwnd:
                 raise ctypes.WinError(ctypes.get_last_error())

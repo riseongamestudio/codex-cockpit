@@ -1,5 +1,8 @@
 <!doctype html>
-<html lang="vi" data-theme="dark"><head><meta charset="utf-8"><meta name="google" content="notranslate"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Codex Cockpit</title><link rel="icon" href="/monitor.svg" type="image/svg+xml"><meta name="application-name" content="Codex Cockpit"><meta name="theme-color" content="#202020"><style>
+<html lang="vi" data-theme="dark"><head><meta charset="utf-8"><meta name="google" content="notranslate"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cockdex</title><link rel="icon" href="/monitor.svg" type="image/svg+xml"><meta name="application-name" content="Cockdex"><meta name="theme-color" content="#202020"><style>
+
+
+.boot-feedback{position:fixed;inset:0;z-index:1000;display:grid;place-content:center;justify-items:center;gap:14px;background:var(--bg);color:var(--text);text-align:center;padding:24px}.boot-feedback .spinner,.boot-feedback:empty:before{content:'';width:28px;height:28px;border:2px solid var(--border);border-top-color:var(--blue);border-radius:50%;animation:boot-spin .8s linear infinite}.boot-feedback:empty:after{content:'Đang tải Cockdex…';color:var(--muted)}.boot-feedback p{margin:0;color:var(--muted)}@keyframes boot-spin{to{transform:rotate(360deg)}}
 
 :root {
  color-scheme:dark;
@@ -55,7 +58,9 @@ button:active:not(:disabled){transform:translateY(1px)}
 @media(max-width:800px){.metrics{gap:8px 18px}.metric.usage{margin-left:0}.stats-workspace{padding:20px}.chart-summary{gap:20px}.chart-summary .chart-coverage{display:none}.chart-summary b{font-size:21px}.minimal-brand{margin-right:8px}.connection{font-size:9px}.top-tabs{gap:14px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after,::view-transition-old(content),::view-transition-new(content){animation:none!important;transition:none!important}}
 
-</style><link rel="stylesheet" href="/chat-filters.css"><link rel="stylesheet" href="/control.css"><link rel="stylesheet" href="/accounts.css"><link rel="stylesheet" href="/chat-shell.css"><link rel="stylesheet" href="/view-options.css"></head><body>
+</style><link rel="stylesheet" href="/chat-filters.css"><link rel="stylesheet" href="/control.css"><link rel="stylesheet" href="/accounts.css"><link rel="stylesheet" href="/chat-shell.css"><link rel="stylesheet" href="/view-options.css"></head><body><div id="boot-feedback" class="boot-feedback" role="status" aria-live="polite" aria-busy="true"><i class="spinner" aria-hidden="true"></i><p id="boot-message">Đang tải Cockdex…</p><button id="boot-retry" type="button" hidden>Thử lại</button></div><script>
+(()=>{const panel=document.getElementById('boot-feedback'),message=document.getElementById('boot-message'),retry=document.getElementById('boot-retry');let settled=false;const slow=setTimeout(()=>{if(!settled){message.textContent='Đang kết nối máy tính. Kết nối đang chậm…';retry.hidden=false;}},8000);retry.onclick=()=>location.reload();window.CockdexStartup={complete(){settled=true;clearTimeout(slow);panel.remove();},failed(){if(!settled){message.textContent='Chưa tải được Cockdex. Đang thử kết nối lại…';retry.hidden=false;}}};})();
+</script>
 
 
 
@@ -65,7 +70,7 @@ button:active:not(:disabled){transform:translateY(1px)}
 
 
 
-<div class="app-shell"><aside class="app-sidebar" id="app-sidebar" aria-label="Danh sách hội thoại"><div class="sidebar-brand"><span class="shell-mark" aria-hidden="true">›_</span><strong>Codex Cockpit</strong><button class="shell-icon" id="sidebar-close" aria-label="Thu gọn thanh bên" title="Thu gọn thanh bên"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9 4v16"></path></svg></button></div><div class="sidebar-actions"><button class="sidebar-action" id="shell-new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M16 3l5 5M11 13l-1 4 4-1 7-7a3.5 3.5 0 0 0-5-5Z"></path></svg><span>Chat mới</span></button><button class="sidebar-action" id="shell-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg><span>Tìm kiếm hội thoại</span></button></div><nav class="sidebar-nav" aria-label="Khu vực"><button id="page-tasks" class="nav-item active" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.3 8.3 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.3 8.3 0 0 1-3.8-.9L3 21l1.9-5.7a8.3 8.3 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.3 8.3 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"></path></svg><span>Hội thoại</span></button><button id="page-accounts" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="2"></circle><path d="M6 16a3 3 0 0 1 6 0M15 9h3M15 13h3"></path></svg><span>Tài khoản</span></button><button id="page-stats" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h17M8 15l4-5 4 2 5-8"></path></svg><span>Thống kê</span></button></nav><div class="sidebar-filter"><nav class="toolbar" aria-label="Hiển thị và bộ lọc dùng chung"><label class="search"><span class="search-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg></span><input id="search" type="search" aria-label="Tìm kiếm" placeholder="Tìm task, dự án, tài khoản…" autocomplete="off"><span class="key-hint">/</span></label><div class="layout-switch" aria-label="Bố cục"><button data-layout="wall" aria-label="Lưới task" title="Lưới task" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg></button><button data-layout="rows" aria-label="Danh sách task" title="Danh sách task" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"></path></svg></button><button data-layout="split" aria-label="Danh sách và chi tiết" title="Danh sách và chi tiết" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M10 4v16"></path></svg></button></div><div class="display-control"><button id="display-toggle" class="display-toggle" aria-label="Hiển thị" title="Tùy chọn hiển thị" aria-expanded="false" aria-controls="display-panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"></path></svg></button><div class="display-panel" id="display-panel" hidden=""><label>Trạng thái<select id="status"><option value="active">Đang chạy + vừa xong</option><option value="all">Tất cả</option><option value="running">Đang chạy</option><option value="idle">Chờ lệnh</option><option value="recent">Vừa xong (30 phút)</option></select></label><h2>Tùy chọn hiển thị</h2><label>Nhóm theo<select id="group"><option value="none">Không nhóm</option><option value="account">Tài khoản</option><option value="project">Dự án</option><option value="status">Trạng thái</option><option value="model">Model</option></select></label><label>Sắp xếp<select id="sort"><option value="activity">Hoạt động gần nhất</option><option value="start">Mới bắt đầu</option><option value="duration">Chạy lâu nhất</option><option value="tokens">Nhiều token nhất</option><option value="requests">Nhiều yêu cầu nhất</option><option value="errors">Nhiều lỗi nhất</option><option value="title">Tên (A–Z)</option><option value="speed">Tài khoản chậm nhất</option></select></label><label>Hiển thị<select id="view"><option value="wall">Bức tường</option><option value="rows">Danh sách</option><option value="split">Danh sách + chi tiết</option></select></label><label>Mật độ<select id="density"><option value="full">Đủ</option><option value="medium">Vừa</option><option value="compact">Gọn</option></select></label><label>Thời gian<select id="window"><option value="1h">1 giờ qua</option><option value="today">Hôm nay</option><option value="24h">24 giờ qua</option><option value="2d">Hôm nay + hôm qua</option></select></label><label>Nguồn<select id="source"><option value="cli">Ẩn Codex desktop</option><option value="all">Tất cả nguồn</option></select></label><div id="pool-coverage" class="panel-note"></div><div class="traffic" aria-label="Thống kê yêu cầu"><div class="traffic-row"><span class="period">1h</span><div class="traffic-values"><span><b id="h-requests">—</b> yêu cầu</span><span>· <b id="h-tokens">—</b> token</span><span>· <b id="h-errors">—</b> lỗi</span></div></div><div class="traffic-row"><span class="period">24h</span><div class="traffic-values"><span><b id="d-requests">—</b> yêu cầu</span><span>· <b id="d-tokens">—</b> token</span><span>· <b id="d-errors">—</b> lỗi</span></div></div></div></div></div></nav></div><div class="sidebar-caption"><span>Các cuộc trò chuyện</span><button class="shell-icon" id="shell-filter" aria-label="Bộ lọc hội thoại" title="Bộ lọc hội thoại"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"></path></svg></button></div><div class="collection" id="collection" aria-label="Danh sách task"></div><div class="count" id="session-count" role="status" hidden=""></div><div class="sidebar-bottom"><div class="sidebar-footer-head"><span class="shell-avatar">P</span><span>Hạn mức toàn pool</span></div><div class="metrics"><div class="metric running"><div class="metric-label">Đang chạy</div><div class="metric-value"><strong id="running-count">—</strong><span class="quota-basis">task</span></div></div><div class="metric pool"><div class="metric-label">Tổng tuần còn</div><div class="metric-value"><b id="pool-weekly">—</b><span class="metric-note" id="weekly-note"></span></div></div><div class="metric pool"><div class="metric-label">Tổng 5h dùng được</div><div class="metric-value"><b id="pool-hourly">—</b><span class="metric-note" id="hourly-note"></span></div></div><div class="metric usage"><div class="metric-label">Tiêu hao 5h</div><div class="metric-value"><b id="usage-rate">—</b></div></div><div class="metric auth"><div class="metric-label">Tài khoản lỗi auth</div><div class="metric-value"><b id="auth-errors">—</b><span class="quota-basis" id="auth-unknown"></span></div></div></div></div><div class="load-status" id="load-status" role="status"><i class="spinner"></i><span id="load-label">Đang đọc danh sách phiên…</span></div><progress id="load-progress" class="load-progress" max="1" value="0" aria-label="Tiến độ đọc phiên"></progress></aside><div class="app-content"><header class="app-header"><div class="topbar"><button class="shell-icon shell-main-menu" id="sidebar-open" aria-label="Mở thanh bên" title="Mở thanh bên"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9 4v16"></path></svg></button><div class="shell-chat-heading"><h1 id="shell-chat-title">Codex Cockpit</h1><small id="shell-chat-model"></small></div><div class="topbar-actions"><div class="connection" role="status"><i id="connection-dot" class="dot"></i><span id="connection">Đang kết nối…</span></div><button id="theme-toggle" hidden="" class="icon-button" aria-label="Chuyển sang chế độ sáng" title="Chế độ tối"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.4A8.5 8.5 0 0 1 8.6 4a8.5 8.5 0 1 0 11.4 11.4Z"></path></svg></button><button id="refresh-now" class="icon-button" aria-label="Cập nhật ngay" title="Cập nhật ngay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M18.5 8A7 7 0 0 0 7 6L4 9m16 6-3 3A7 7 0 0 1 5.5 16"></path></svg></button><button class="shell-main-pair" id="shell-phone">Ghép điện thoại</button><button class="shell-icon shell-info" id="shell-chat-info" aria-label="Thông tin hội thoại" title="Thông tin hội thoại"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7h.01"></path></svg></button><button class="shell-icon shell-main-new" id="shell-new-mobile" aria-label="Chat mới" title="Chat mới"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M16 3l5 5M11 13l-1 4 4-1 7-7a3.5 3.5 0 0 0-5-5Z"></path></svg></button></div><h1 id="page-title" class="sr-only">Task</h1><span id="page-caption" class="sr-only">Hội thoại &amp; tiến độ</span></div></header><div class="warning" id="warnings" role="status"></div>
+<div class="app-shell"><aside class="app-sidebar" id="app-sidebar" aria-label="Danh sách hội thoại"><div class="sidebar-brand"><span class="shell-mark" aria-hidden="true">›_</span><strong>Cockdex</strong><button class="shell-icon" id="sidebar-close" aria-label="Thu gọn thanh bên" title="Thu gọn thanh bên"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9 4v16"></path></svg></button></div><div class="sidebar-actions"><button class="sidebar-action" id="shell-new"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M16 3l5 5M11 13l-1 4 4-1 7-7a3.5 3.5 0 0 0-5-5Z"></path></svg><span>Chat mới</span></button><button class="sidebar-action" id="shell-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg><span>Tìm kiếm hội thoại</span></button></div><nav class="sidebar-nav" aria-label="Khu vực"><button id="page-tasks" class="nav-item active" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.3 8.3 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.3 8.3 0 0 1-3.8-.9L3 21l1.9-5.7a8.3 8.3 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.3 8.3 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"></path></svg><span>Hội thoại</span></button><button id="page-accounts" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="2"></circle><path d="M6 16a3 3 0 0 1 6 0M15 9h3M15 13h3"></path></svg><span>Tài khoản</span></button><button id="page-stats" class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h17M8 15l4-5 4 2 5-8"></path></svg><span>Thống kê</span></button></nav><div class="sidebar-filter"><nav class="toolbar" aria-label="Hiển thị và bộ lọc dùng chung"><label class="search"><span class="search-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg></span><input id="search" type="search" aria-label="Tìm kiếm" placeholder="Tìm task, dự án, tài khoản…" autocomplete="off"><span class="key-hint">/</span></label><div class="layout-switch" aria-label="Bố cục"><button data-layout="wall" aria-label="Lưới task" title="Lưới task" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg></button><button data-layout="rows" aria-label="Danh sách task" title="Danh sách task" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"></path></svg></button><button data-layout="split" aria-label="Danh sách và chi tiết" title="Danh sách và chi tiết" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M10 4v16"></path></svg></button></div><div class="display-control"><button id="display-toggle" class="display-toggle" aria-label="Hiển thị" title="Tùy chọn hiển thị" aria-expanded="false" aria-controls="display-panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"></path></svg></button><div class="display-panel" id="display-panel" hidden=""><label>Trạng thái<select id="status"><option value="active">Đang chạy + vừa xong</option><option value="all">Tất cả</option><option value="running">Đang chạy</option><option value="idle">Chờ lệnh</option><option value="recent">Vừa xong (30 phút)</option></select></label><h2>Tùy chọn hiển thị</h2><label>Nhóm theo<select id="group"><option value="none">Không nhóm</option><option value="account">Tài khoản</option><option value="project">Dự án</option><option value="status">Trạng thái</option><option value="model">Model</option></select></label><label>Sắp xếp<select id="sort"><option value="activity">Hoạt động gần nhất</option><option value="start">Mới bắt đầu</option><option value="duration">Chạy lâu nhất</option><option value="tokens">Nhiều token nhất</option><option value="requests">Nhiều yêu cầu nhất</option><option value="errors">Nhiều lỗi nhất</option><option value="title">Tên (A–Z)</option><option value="speed">Tài khoản chậm nhất</option></select></label><label>Hiển thị<select id="view"><option value="wall">Bức tường</option><option value="rows">Danh sách</option><option value="split">Danh sách + chi tiết</option></select></label><label>Mật độ<select id="density"><option value="full">Đủ</option><option value="medium">Vừa</option><option value="compact">Gọn</option></select></label><label>Thời gian<select id="window"><option value="1h">1 giờ qua</option><option value="today">Hôm nay</option><option value="24h">24 giờ qua</option><option value="2d">Hôm nay + hôm qua</option></select></label><label>Nguồn<select id="source"><option value="cli">Ẩn Codex Desktop</option><option value="desktop">Chỉ Codex Desktop</option><option value="all">Tất cả nguồn</option></select></label><div id="pool-coverage" class="panel-note"></div><div class="traffic" aria-label="Thống kê yêu cầu"><div class="traffic-row"><span class="period">1h</span><div class="traffic-values"><span><b id="h-requests">—</b> yêu cầu</span><span>· <b id="h-tokens">—</b> token</span><span>· <b id="h-errors">—</b> lỗi</span></div></div><div class="traffic-row"><span class="period">24h</span><div class="traffic-values"><span><b id="d-requests">—</b> yêu cầu</span><span>· <b id="d-tokens">—</b> token</span><span>· <b id="d-errors">—</b> lỗi</span></div></div></div></div></div></nav></div><div class="sidebar-caption"><span>Các cuộc trò chuyện</span><button class="shell-icon" id="shell-filter" aria-label="Bộ lọc hội thoại" title="Bộ lọc hội thoại"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"></path></svg></button></div><div class="collection" id="collection" aria-label="Danh sách task"></div><div class="count" id="session-count" role="status" hidden=""></div><div class="sidebar-bottom"><div class="sidebar-footer-head"></div><div class="metrics"><div class="metric running"><div class="metric-label">Đang chạy</div><div class="metric-value"><strong id="running-count">—</strong><span class="quota-basis">task</span></div></div><div class="metric pool"><div class="metric-label">Tổng tuần còn</div><div class="metric-value"><b id="pool-weekly">—</b><span class="metric-note" id="weekly-note"></span></div></div><div class="metric pool"><div class="metric-label">Tổng 5h dùng được</div><div class="metric-value"><b id="pool-hourly">—</b><span class="metric-note" id="hourly-note"></span></div></div><div class="metric usage"><div class="metric-label">Tiêu hao 5h</div><div class="metric-value"><b id="usage-rate">—</b></div></div><div class="metric auth"><div class="metric-label">Tài khoản lỗi auth</div><div class="metric-value"><b id="auth-errors">—</b><span class="quota-basis" id="auth-unknown"></span></div></div></div></div><div class="load-status" id="load-status" role="status"><i class="spinner"></i><span id="load-label">Đang đọc danh sách phiên…</span></div><progress id="load-progress" class="load-progress" max="1" value="0" aria-label="Tiến độ đọc phiên"></progress></aside><div class="app-content"><header class="app-header"><div class="topbar"><button class="shell-icon shell-main-menu" id="sidebar-open" aria-label="Mở thanh bên" title="Mở thanh bên"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9 4v16"></path></svg></button><div class="shell-chat-heading"><h1 id="shell-chat-title">Cockdex</h1><small id="shell-chat-model"></small></div><div class="topbar-actions"><div class="connection" role="status"><i id="connection-dot" class="dot"></i><span id="connection">Đang kết nối…</span></div><button id="theme-toggle" hidden="" class="icon-button" aria-label="Chuyển sang chế độ sáng" title="Chế độ tối"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15.4A8.5 8.5 0 0 1 8.6 4a8.5 8.5 0 1 0 11.4 11.4Z"></path></svg></button><button id="refresh-now" class="icon-button" aria-label="Cập nhật ngay" title="Cập nhật ngay"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M18.5 8A7 7 0 0 0 7 6L4 9m16 6-3 3A7 7 0 0 1 5.5 16"></path></svg></button><button class="shell-main-pair" id="shell-phone">Ghép điện thoại</button><button class="shell-icon shell-info" id="shell-chat-info" aria-label="Thông tin hội thoại" title="Thông tin hội thoại"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7h.01"></path></svg></button><button class="shell-icon shell-main-new" id="shell-new-mobile" aria-label="Chat mới" title="Chat mới"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M16 3l5 5M11 13l-1 4 4-1 7-7a3.5 3.5 0 0 0-5-5Z"></path></svg></button></div><h1 id="page-title" class="sr-only">Task</h1><span id="page-caption" class="sr-only">Hội thoại &amp; tiến độ</span></div></header><div class="warning" id="warnings" role="status"></div>
 <main class="workspace" id="workspace"><section class="shell-welcome" id="shell-welcome"><span class="shell-mark" aria-hidden="true">›_</span><h2>Bạn muốn làm gì tiếp theo?</h2><p>Tiếp tục một hội thoại bên trái hoặc bắt đầu công việc trong dự án của bạn.</p><button id="shell-welcome-new">Chat mới</button></section><section class="detail" id="detail" aria-label="Chi tiết phiên" hidden=""><div class="placeholder">Chọn một phiên để xem đầy đủ hội thoại.</div></section><section class="shell-controlled" id="controlled-detail" hidden=""></section><section class="shell-readonly" id="readonly-detail" hidden=""></section></main>
 <section class="accounts-workspace" id="accounts-workspace" aria-label="Tài khoản pool" hidden=""><div id="accounts-table" class="account-table"></div><p class="accounts-caption">Hạn mức là phần trăm còn lại trên từng tài khoản. Tài khoản hết tuần không được cộng vào tổng 5h dùng được.</p></section><section id="stats-workspace" class="stats-workspace" aria-label="Thống kê sử dụng quota" hidden=""><div class="stats-heading"><h2>Sử dụng quota 5h</h2><div class="period-switch" aria-label="Khoảng thống kê"><button data-period="1h" aria-pressed="true">1 giờ</button><button data-period="6h" aria-pressed="false">6 giờ</button><button data-period="24h" aria-pressed="false">24 giờ</button></div></div><div class="chart-summary"><div><span>Tiêu hao trung bình</span><b id="chart-rate">—</b></div><div><span>Tổng đã dùng</span><b id="chart-total">—</b></div><span id="chart-coverage" class="chart-coverage"></span></div><div id="usage-chart" class="usage-chart"></div><p id="chart-note" class="chart-note"></p></section><footer class="shell-footer"><span class="desktop-footnote">Hội thoại và tiến độ trong cùng một không gian.</span><div class="mobile-quota"><span>5h <b id="mobile-hourly">—</b></span><span>Tuần <b id="mobile-weekly">—</b></span><span>Auth lỗi <b id="mobile-auth">—</b></span></div></footer></div><div class="sidebar-scrim" id="sidebar-scrim"></div></div><div class="overlay" id="overlay" hidden=""><section class="overlay-panel" role="dialog" aria-modal="true" aria-labelledby="overlay-label" tabindex="-1"><div class="overlay-bar"><span id="overlay-label">Chi tiết phiên</span><button id="close-overlay" aria-label="Đóng chi tiết">✕</button></div><div class="detail" id="overlay-detail"></div></section></div>
 <script>
@@ -76,7 +81,7 @@ const roles={user:'Bạn',assistant:'Codex',reasoning:'Tóm tắt suy luận',to
 const defaults={view:'wall',density:'full',group:'none',sort:'activity',status:'active',window:'2d',source:'cli',search:''};
 function normalizeSettings(value={}) {
  const result={...defaults};
- const allowed={view:['wall','rows','split'],density:['full','medium','compact'],group:['none','account','project','status','model'],sort:['activity','start','duration','tokens','requests','errors','title','speed'],status:['active','all','running','idle','recent'],window:['1h','today','24h','2d'],source:['cli','all']};
+ const allowed={view:['wall','rows','split'],density:['full','medium','compact'],group:['none','account','project','status','model'],sort:['activity','start','duration','tokens','requests','errors','title','speed'],status:['active','all','running','idle','recent'],window:['1h','today','24h','2d'],source:['cli','desktop','all']};
  for(const key of Object.keys(allowed))if(allowed[key].includes(value?.[key]))result[key]=value[key];
  result.search=typeof value?.search==='string'?value.search.slice(0,300):'';return result;
 }
@@ -89,11 +94,16 @@ function compareSessions(a,b,sort='activity',now=Date.now()/1000) {
  } else {const key={activity:'last_activity',start:'start',tokens:'tokens',requests:'requests',errors:'errors'}[sort]||'last_activity';value=(b[key]||0)-(a[key]||0);}
  return value||(b.last_activity||0)-(a.last_activity||0)||(a.id||'').localeCompare(b.id||'');
 }
+function matchesSessionSource(session,source){
+ if(session.request_only||session.source==='subagent'||session.parent_id||session.auxiliary)return false;
+ if(source==='desktop')return session.desktop===true;
+ return source==='all'||!session.desktop;
+}
 function filterSessions(sessions,settings,now) {
  if(typeof window!=='undefined'&&window.chatFilters)sessions=window.chatFilters.apply(sessions);
  const query=settings.search.trim().toLocaleLowerCase('vi');
  const recent=s=>['done','stopped'].includes(s.status)&&now-s.last_activity<=1800;
- return sessions.filter(s=>(settings.source==='all'||!s.desktop)&&(settings.status==='all'||settings.status==='active'&&(['running','idle','loading'].includes(s.status)||recent(s))||settings.status==='running'&&(s.status==='running'||s.status==='loading'&&s.lock_present)||settings.status==='idle'&&s.status==='idle'||settings.status==='recent'&&recent(s))&&(!query||[s.title,s.cwd,s.project,s.id,s.model,s.current_account,...(s.accounts||[])].join(' ').toLocaleLowerCase('vi').includes(query)));
+ return sessions.filter(s=>matchesSessionSource(s,settings.source)&&(!!s.requestLabel||settings.status==='all'||settings.status==='active'&&(['running','idle','loading'].includes(s.status)||recent(s))||settings.status==='running'&&(s.status==='running'||s.status==='loading'&&s.lock_present)||settings.status==='idle'&&s.status==='idle'||settings.status==='recent'&&recent(s))&&(!query||[s.title,s.cwd,s.project,s.id,s.model,s.current_account,...(s.accounts||[])].join(' ').toLocaleLowerCase('vi').includes(query)));
 }
 function groupSessions(sessions,accounts,mode,sort,now) {
  const groups=new Map(),accountMap=new Map(accounts.map(a=>[a.key||a.account,a]));
@@ -136,8 +146,8 @@ function liveText(session,now=Date.now()/1000){
 function groupSummary(unit,pending=unit.pending_count>0){
  const thoughts=unit.thought_count||0,suffix=thoughts?' · nghĩ '+thoughts+' lần':'';
  if(!unit.count)return 'Đã suy nghĩ '+thoughts+' lần'+(durationText(unit.thought_duration)?' · '+durationText(unit.thought_duration):'');
- if(pending)return 'Đang chạy lệnh '+(unit.active_index||1)+'/'+unit.count+'…'+suffix;
  if(unit.label)return unit.label+suffix;
+ if(pending)return 'Đang chạy lệnh '+(unit.active_index||1)+'/'+unit.count+'…'+suffix;
  if(unit.count===1&&unit.calls?.length&&!thoughts)return activityText(unit.calls[0],false);
  const commands=unit.command_count||0,files=unit.file_count||0,parts=[];
  if(commands)parts.push('chạy '+commands+' lệnh');if(files)parts.push('sửa '+files+' file');
@@ -165,7 +175,7 @@ function historyUnits(entries,session){
    const call={...entry,...(orphan?{preview:'Kết quả công cụ',text:'',target:'',action:'result',icon:'↳'}:{}),...(out?{done:true,status:out.status,exit_code:out.exit_code,failed:out.failed,duration:out.duration??Math.max(0,out.timestamp-ts),output:out.text}:{}),kind:'activity',pending};
    call.interrupted=!call.done&&!pending;activity.push(call);continue;
   }
-  flush();if(['user','assistant'].includes(entry.kind)&&neighbour!=null&&ts-neighbour>300)units.push({kind:'turn_boundary',timestamp:ts,sequence:entry.sequence});units.push({...entry});
+  flush();if(['user','assistant','collaborator'].includes(entry.kind)&&neighbour!=null&&ts-neighbour>300)units.push({kind:'turn_boundary',timestamp:ts,sequence:entry.sequence});units.push({...entry});
  }
  flush();return units;
 }
@@ -182,7 +192,7 @@ function setMetric(element,text){if(!element||element.textContent===text)return;
 
 function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
 // CHAT_START: one DOM-only component for card feeds and detail timelines.
-const expandedUnits=new Set(),callCache=new Map(),expandedMessages=new Set(),fullOutputs=new Set();
+const expandedUnits=new Set(),callCache=new Map(),expandedMessages=new Set(),fullOutputs=new Set(),fullMessageCache=new Map();
 function unitKey(unit){return unit.call_id||String(unit.sequence??unit.timestamp);}
 function stateKey(sessionId,scope,type,unit){return sessionId+':'+scope+':'+type+':'+unitKey(unit);}
 function rememberExpansion(details,key,onOpen){
@@ -253,18 +263,214 @@ function renderGroup(unit,sessionId,scope){
  const load=async()=>{if(!unit.lazy||loading)return;loading=true;try{const p=params();p.set('id',sessionId);const data=await api('/api/session',p);const fresh=data.timeline.find(x=>x.kind==='group'&&unitKey(x)===unitKey(unit));if(!fresh)throw new Error('Nhóm không còn trong bộ nhớ');draw(fresh.items||fresh.calls);}catch(error){content.replaceChildren(node('p',error.message,'note'));}finally{loading=false;}};
  rememberExpansion(block,stateKey(sessionId,scope,'group',unit),load);if(block.open&&unit.lazy)load();return block;
 }
+function messageQuote(text){
+ const match=String(text).match(/^# Quoted message\r?\n\r?\n((?:>[^\r\n]*(?:\r?\n|$))+)[\r\n]*## My request:[ \t]*\r?\n([\s\S]*)$/);
+ return match?{quote:match[1].replace(/^> ?/gm,'').trim(),text:match[2]}:{text};
+}
+function messageAttachments(unit){
+ const imagePaths=new Set();
+ let markers=0;
+ const normalizePath=path=>path.replace(/\\/g,'/').toLowerCase();
+ const text=String(unit.text||'').replace(/<image name=\[Image #(\d+)\] path="([^"\r\n]+)"\s*>\s*<\/image>/gi,(_,number,path)=>{
+  imagePaths.add(normalizePath(path));
+  markers=Math.max(markers,Number(number));
+  return '';
+ });
+ const count=Math.min(12,unit.image_count||markers);
+ const envelope=text.match(/^\s*# Files mentioned by the user:[ \t]*\r?\n([\s\S]*?)^## My request:[ \t]*(?:\r?\n|$)/m);
+ if(!envelope||envelope.index!==0)return {...messageQuote(text),count};
+ const files=[];
+ let imageIndex=0;
+ const lines=envelope[1].split(/\r?\n/);
+ for(const [index,line] of lines.entries()){
+  const file=line.match(/^## (.+?):[ \t]+(.+)$/);
+  if(!file)continue;
+  const image=lines[index+1]?.trim()==='Image attachment: true';
+  if(image&&imageIndex++<count)continue;
+  if(!imagePaths.has(normalizePath(file[2].trim())))files.push(file[1]);
+ }
+ const request=messageQuote(text.slice(envelope[0].length).trim());
+ const attachments=files.map(name=>'Tệp đính kèm · '+name);
+ return {text:[...attachments,request.text].filter(Boolean).join('\n\n'),count,quote:request.quote};
+}
+let chatImageViewer;
+function openChatImage(source,description){
+ if(!chatImageViewer)chatImageViewer=createChatImageViewer();
+ chatImageViewer(source,description);
+}
+function createChatImageViewer(){
+ const dialog=node('dialog',undefined,'chat-image-viewer');
+ dialog.setAttribute('aria-label','Xem ảnh đính kèm');
+ const toolbar=node('header',undefined,'chat-image-toolbar'),stage=node('div',undefined,'chat-image-stage');
+ const image=node('img'),status=node('p',undefined,'chat-image-status');
+ image.draggable=false;status.setAttribute('role','status');
+ const pointers=new Map();
+ let scale=1,x=0,y=0;
+ const button=(label,description,action)=>{
+  const control=node('button',label);
+  control.type='button';control.title=description;control.setAttribute('aria-label',description);
+  control.onclick=action;
+  return control;
+ };
+ const minus=button('−','Thu nhỏ',()=>zoom(scale/1.4));
+ const fit=button('100%','Vừa màn hình',()=>zoom(1));
+ const plus=button('+','Phóng to',()=>zoom(scale*1.4));
+ const close=button('×','Đóng ảnh',()=>dialog.close());
+ close.autofocus=true;close.className='chat-image-close';
+ toolbar.append(minus,fit,plus,close);stage.append(image,status);dialog.append(toolbar,stage);
+ document.body.append(dialog);
+ function draw(){
+  const width=stage.clientWidth,height=stage.clientHeight;
+  const ratio=Math.min(width/image.naturalWidth,height/image.naturalHeight);
+  const maxX=Math.max(0,(image.naturalWidth*ratio*scale-width)/2)||0;
+  const maxY=Math.max(0,(image.naturalHeight*ratio*scale-height)/2)||0;
+  x=Math.max(-maxX,Math.min(maxX,x));y=Math.max(-maxY,Math.min(maxY,y));
+  image.style.transform='translate('+x+'px,'+y+'px) scale('+scale+')';
+  fit.textContent=Math.round(scale*100)+'%';
+  minus.disabled=image.hidden||scale<=1;plus.disabled=image.hidden||scale>=6;
+  fit.disabled=image.hidden||scale===1;
+  stage.classList.toggle('zoomed',scale>1);
+ }
+ function zoom(value,fromX=0,fromY=0,toX=fromX,toY=fromY){
+  if(image.hidden)return;
+  const next=Math.min(6,Math.max(1,value)),factor=next/scale;
+  x=toX+(x-fromX)*factor;y=toY+(y-fromY)*factor;scale=next;
+  draw();
+ }
+ function relativePoint(clientX,clientY,rect){
+  return [clientX-rect.left-rect.width/2,clientY-rect.top-rect.height/2];
+ }
+ stage.addEventListener('wheel',event=>{
+  if(image.hidden)return;
+  event.preventDefault();
+  zoom(scale*Math.exp(-Math.sign(event.deltaY)*.16),...relativePoint(event.clientX,event.clientY,stage.getBoundingClientRect()));
+ },{passive:false});
+ stage.addEventListener('dblclick',event=>zoom(scale>1?1:2,...relativePoint(event.clientX,event.clientY,stage.getBoundingClientRect())));
+ stage.addEventListener('pointerdown',event=>{
+  if(image.hidden||event.button!==0||pointers.size>=2)return;
+  pointers.set(event.pointerId,[event.clientX,event.clientY]);stage.setPointerCapture(event.pointerId);
+ });
+ stage.addEventListener('pointermove',event=>{
+  const previous=pointers.get(event.pointerId);
+  if(!previous)return;
+  const next=[event.clientX,event.clientY];
+  pointers.set(event.pointerId,next);
+  const other=[...pointers].find(([id])=>id!==event.pointerId)?.[1];
+  if(!other){x+=next[0]-previous[0];y+=next[1]-previous[1];draw();return;}
+  const dist=Math.hypot(previous[0]-other[0],previous[1]-other[1]);
+  if(!dist)return;
+  const rect=stage.getBoundingClientRect();
+  const from=relativePoint((previous[0]+other[0])/2,(previous[1]+other[1])/2,rect);
+  const to=relativePoint((next[0]+other[0])/2,(next[1]+other[1])/2,rect);
+  zoom(scale*Math.hypot(next[0]-other[0],next[1]-other[1])/dist,...from,...to);
+ });
+ for(const event of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(event,e=>pointers.delete(e.pointerId));
+ window.addEventListener('resize',()=>{if(dialog.open)draw();});
+ window.addEventListener('popstate',()=>{if(dialog.open&&!history.state?.cockpitChatImage)dialog.close();});
+ dialog.addEventListener('close',()=>{
+  pointers.clear();image.removeAttribute('src');
+  if(history.state?.cockpitChatImage)history.back();
+ });
+ image.onload=()=>{if(dialog.open){image.hidden=false;status.hidden=true;draw();}};
+ image.onerror=()=>{if(dialog.open)status.textContent='Không tải được ảnh.';};
+ return (source,description)=>{
+  if(dialog.open)return;
+  scale=1;x=0;y=0;image.alt=description;
+  image.hidden=true;status.hidden=false;status.textContent='Đang tải ảnh…';
+  dialog.showModal();
+  history.pushState({...history.state,cockpitChatImage:true},'');
+  draw();image.src=source;
+ };
+}
+function renderChatImages(sessionId,unit,count){
+ const group=node('div',undefined,'chat-images');
+ for(let i=0;i<count;i++){
+  const query=new URLSearchParams({id:sessionId,entry:unit.sequence,image:i});
+  const source='/api/control/chat-image?'+query;
+  const link=node('button',undefined,'chat-image'),img=node('img');
+  link.type='button';
+  img.alt='Ảnh đính kèm '+(i+1);
+  img.setAttribute('loading','lazy');
+  img.setAttribute('decoding','async');
+  link.onclick=()=>openChatImage(source,img.alt);
+  img.addEventListener('error',()=>link.replaceWith(node('span','Ảnh đính kèm không còn tải được','note')),{once:true});
+  img.src=source;
+  link.append(img);group.append(link);
+ }
+ return group;
+}
+function renderLongMessage(unit,sessionId,scope){
+ const version=String(unit.history_version||''),cacheKey=sessionId+':'+version+':'+unit.sequence;
+ const expansionKey=stateKey(sessionId,scope,'full-'+version,unit),root=node('div',undefined,'chat-long-message');
+ const content=node('div'),toggle=node('button','Xem thêm','more-button'),status=node('span','','note');status.setAttribute('role','status');
+ let busy=false,expanded=expandedMessages.has(expansionKey)&&fullMessageCache.has(cacheKey);
+ const draw=()=>{
+  const message=expanded?fullMessageCache.get(cacheKey):null;
+  const article=renderUnit({...unit,...message,text_more:false},sessionId,scope);
+  if(unit.kind==='user'){
+   for(const button of article.querySelectorAll(':scope > .more-button'))button.remove();
+   for(const body of article.querySelectorAll(':scope > .chat-markdown'))body.classList.toggle('user-clamped',!expanded);
+  }
+  content.replaceChildren(article);toggle.textContent=expanded?'Thu gọn':'Xem thêm';toggle.setAttribute('aria-expanded',String(expanded));
+ };
+ toggle.onclick=async event=>{
+  event.stopPropagation();if(busy)return;
+  if(expanded){expanded=false;expandedMessages.delete(expansionKey);draw();return;}
+  status.textContent='';
+  if(!fullMessageCache.has(cacheKey)){
+   busy=true;toggle.disabled=true;root.setAttribute('aria-busy','true');toggle.replaceChildren(node('i',undefined,'spinner'),document.createTextNode(' Đang tải…'));
+   try{
+    if(!version||!Number.isInteger(unit.sequence)||unit.sequence<1)throw new Error('Mở lại phiên để tải đầy đủ tin nhắn.');
+    const response=await api('/api/control/chat-message',new URLSearchParams({thread_id:sessionId,entry:String(unit.sequence),history_version:version}));
+    const message=response.message;
+    if(!message||message.kind!==unit.kind||message.sequence!==unit.sequence||message.history_version!==version||typeof message.text!=='string'||message.text.length>2*1024*1024)throw new Error('Lịch sử tin nhắn đã thay đổi. Mở lại phiên để tải đầy đủ.');
+    if(!root.isConnected)return;
+    fullMessageCache.delete(cacheKey);fullMessageCache.set(cacheKey,message);
+    while(fullMessageCache.size>8)fullMessageCache.delete(fullMessageCache.keys().next().value);
+   }catch(error){if(root.isConnected){status.textContent=error.message||'Chưa tải được tin nhắn.';toggle.textContent='Thử lại';}return;}
+   finally{busy=false;toggle.disabled=false;root.setAttribute('aria-busy','false');}
+  }
+  if(!root.isConnected)return;
+  expanded=true;expandedMessages.add(expansionKey);draw();
+ };
+ draw();root.append(content,toggle,status);return root;
+}
 function renderUnit(unit,sessionId,scope='detail'){
+ if(['user','assistant','collaborator'].includes(unit.kind)&&unit.text_more)return renderLongMessage(unit,sessionId,scope);
  if(unit.kind==='live')return renderLive(unit);
  if(unit.kind==='group')return renderGroup(unit,sessionId,scope);
- if(unit.kind==='user'||unit.kind==='assistant'){
-  const article=node('article',undefined,'chat-unit chat-message '+unit.kind),body=renderMarkdown(unit.text);article.append(body);
+ if(['user','assistant','collaborator'].includes(unit.kind)){
+  const article=node('article',undefined,'chat-unit chat-message '+unit.kind);
+  if(unit.kind==='collaborator')article.append(node('div','Tin nhận từ chat khác','chat-collaborator-source'));
+  const rawText=String(unit.text||'');
+  const cleanText=unit.kind==='user'?rawText.replace(/^\s*<(codex_internal_context|external_goal_objective)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/i,'').trim():rawText;
+  if(rawText.trim()&&!cleanText||unit.kind==='assistant'&&/^\s*::browser-complete\{[^\r\n]*\}\s*$/.test(rawText)){
+   article.style.display='none';
+   return article;
+  }
+  const {text,count,quote}=unit.kind==='user'?messageAttachments({...unit,text:cleanText}):{text:unit.text,count:0};
+  if(quote){const context=node('div',undefined,'chat-question-context');context.append(node('blockquote',quote,'chat-question-quote'));article.append(context);}
+  if(unit.kind==='user'&&Array.isArray(unit.question_replies)&&unit.question_replies.length){
+   for(const [index,reply]of unit.question_replies.entries()){
+    const quoted=node('div',undefined,'chat-question-context'),copy=node('div',String(reply.question||''),'chat-question-quote');
+    const key=stateKey(sessionId,scope,'question-'+index,unit),expanded=expandedMessages.has(key);
+    copy.classList.toggle('quote-clamped',!expanded);quoted.append(copy);
+    if(String(reply.question||'').length>180||String(reply.question||'').split('\n').length>4){const toggle=node('button',expanded?'Thu gọn':'Xem thêm','more-button');toggle.setAttribute('aria-expanded',String(expanded));toggle.onclick=event=>{event.stopPropagation();const open=!expandedMessages.has(key);if(open)expandedMessages.add(key);else expandedMessages.delete(key);copy.classList.toggle('quote-clamped',!open);toggle.textContent=open?'Thu gọn':'Xem thêm';toggle.setAttribute('aria-expanded',String(open));};quoted.append(toggle);}
+    article.append(quoted,renderMarkdown(reply.answer));
+   }
+   return article;
+  }
+  const body=renderMarkdown(text);
+  if(count&&scope!=='wall')article.append(renderChatImages(sessionId,unit,count));
+  if(text||!count)article.append(body);
+  else if(scope==='wall')article.append(node('span',count+' ảnh đính kèm','note'));
   if(unit.kind==='user'){
    const key=stateKey(sessionId,scope,'user',unit);body.classList.toggle('user-clamped',!expandedMessages.has(key));
-   if(String(unit.text||'').length>200||String(unit.text||'').split('\n').length>6){const more=node('button',expandedMessages.has(key)?'Thu gọn':'Xem thêm','more-button');more.onclick=event=>{event.stopPropagation();const expanded=!expandedMessages.has(key);if(expanded)expandedMessages.add(key);else expandedMessages.delete(key);body.classList.toggle('user-clamped',!expanded);more.textContent=expanded?'Thu gọn':'Xem thêm';};article.append(more);}
+   if(String(text||'').length>200||String(text||'').split('\n').length>6){const more=node('button',expandedMessages.has(key)?'Thu gọn':'Xem thêm','more-button');more.onclick=event=>{event.stopPropagation();const expanded=!expandedMessages.has(key);if(expanded)expandedMessages.add(key);else expandedMessages.delete(key);body.classList.toggle('user-clamped',!expanded);more.textContent=expanded?'Thu gọn':'Xem thêm';};article.append(more);}
   }
   return article;
  }
- if(unit.kind==='reasoning'){if(!String(unit.text||'').trim())return node('div',reasoningText(unit),'reasoning-row reasoning-static');const row=node('details',undefined,'reasoning-block'),body=node('div',undefined,'reasoning-body');body.append(renderMarkdown(unit.text));row.append(node('summary',reasoningText(unit),'reasoning-row'),body);rememberExpansion(row,stateKey(sessionId,scope,'reasoning',unit));return row;}
+ if(unit.kind==='reasoning'){if(!String(unit.text||'').trim())return node('div',reasoningText(unit),'reasoning-row reasoning-static');const row=node('div',undefined,'reasoning-block'),body=node('div',undefined,'reasoning-body');body.append(renderMarkdown(unit.text));row.append(body);return row;}
  return node('div',unit.kind==='compacted'?'Codex đã nén ngữ cảnh':unit.kind==='aborted'?'Lượt bị huỷ':when(unit.timestamp),'turn-divider');
 }
 function renderUnits(units,sessionId,scope='detail'){const feed=node('div',undefined,'chat-feed');for(const unit of units||[])feed.append(renderUnit(unit,sessionId,scope));return feed;}
@@ -279,6 +485,7 @@ const accountRows=new Map();
 const uiIcons={"tasks":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"/></svg>","accounts":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"3\"/><circle cx=\"9\" cy=\"10\" r=\"2\"/><path d=\"M5.8 16a3.2 3.2 0 0 1 6.4 0M15 9h3M15 13h3\"/></svg>","refresh":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 7v5h-5M4 17v-5h5M18.5 8A7 7 0 0 0 7 6L4 9m16 6-3 3A7 7 0 0 1 5.5 16\"/></svg>","moon":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 15.4A8.5 8.5 0 0 1 8.6 4a8.5 8.5 0 1 0 11.4 11.4Z\"/></svg>","sun":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5\"/></svg>","search":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"10.5\" cy=\"10.5\" r=\"6.5\"/><path d=\"m16 16 4.5 4.5\"/></svg>","tune":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7h16M4 17h16M8 4v6M16 14v6\"/></svg>","rows":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 5h16M4 12h16M4 19h16\"/></svg>","split":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M10 4v16\"/></svg>","folder":"<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z\"/></svg>"};
 function uiIcon(name){const template=document.createElement('template');template.innerHTML=uiIcons[name]||'';return template.content.firstElementChild;}
 function displayTitle(value){return String(value||'Chưa có tiêu đề').replace(/^#+\s*/,'').split(/\s+##\s+/)[0];}
+function sessionTitle(session){return session.desktop&&session.title?session.title:displayTitle(session.title);}
 const cards=new Map(),groupNodes=new Map(),detailStates=new Map();
 const views={panel:{root:$('detail'),offset:0,signature:'',id:null},overlay:{root:$('overlay-detail'),offset:0,signature:'',id:null}};
 const expandedAccounts=new Set();
@@ -341,25 +548,81 @@ function syncTranscript(parent,units,sessionId,scope,prefix=[]){
  syncChildren(parent,children);parent._unitNodes=next;
 }
 function bindCardFeed(feed,record){
- feed.onpointerenter=feed.onfocusin=()=>warmCardHistory(record);
- feed.onscroll=()=>{const previous=record.lastScrollTop??feed.scrollTop;record.lastScrollTop=feed.scrollTop;
-  if(record.restoring)return;if(feed.scrollTop>previous&&feed.scrollHeight-feed.clientHeight-feed.scrollTop<24)feed._readingHistory=false;
-  if(feed.scrollTop<previous){feed._readingHistory=true;warmCardHistory(record);if(feed.scrollTop<historyLoadAhead(feed))loadCardHistory(record,true);}
+ let touchStart=null;
+ const readOlder=(lookAhead=0)=>{
+  if(!canPageCard(record))return;
+  feed._readingHistory=true;
+  if(feed.scrollTop<=historyLoadAhead(feed)+lookAhead)loadCardHistory(record,true);
  };
- feed.onwheel=e=>{if(e.deltaY<0){feed._readingHistory=true;warmCardHistory(record);if(feed.scrollTop<historyLoadAhead(feed)+Math.abs(e.deltaY))loadCardHistory(record,true);}};
+ const warm=()=>warmCardHistory(record);
+ feed.addEventListener('pointerenter',warm);
+ feed.addEventListener('focusin',warm);
+ feed.onscroll=()=>{
+  const previous=record.lastScrollTop??feed.scrollTop;
+  record.lastScrollTop=feed.scrollTop;
+  if(record.restoring)return;
+  if(feed.scrollTop>previous&&feed.scrollHeight-feed.clientHeight-feed.scrollTop<24)feed._readingHistory=false;
+  if(feed.scrollTop<previous)readOlder();
+ };
+ feed.onwheel=event=>{
+  if(event.deltaY<0&&!event.target.closest?.('.activity-output'))readOlder(Math.abs(event.deltaY));
+ };
+ feed.onkeydown=event=>{
+  if(event.target===feed&&['ArrowUp','PageUp','Home'].includes(event.key))readOlder(feed.clientHeight);
+ };
+ feed.addEventListener('touchstart',event=>{
+  if(event.target.closest?.('.activity-output'))return;
+  touchStart=event.touches[0]?.clientY??null;
+  warmCardHistory(record);
+ },{passive:true});
+ feed.addEventListener('touchmove',event=>{
+  const distance=(event.touches[0]?.clientY??touchStart)-touchStart;
+  if(touchStart!==null&&distance>8){touchStart=null;readOlder(distance);}
+ },{passive:true});
+ const endTouch=()=>{touchStart=null;};
+ feed.addEventListener('touchend',endTouch,{passive:true});
+ feed.addEventListener('touchcancel',endTouch,{passive:true});
 }
 function commitCard(record,staging,saved){
  const root=record.root,nextFeed=staging.querySelector('.feed'),oldFeed=root.querySelector('.feed'),reuse=oldFeed&&nextFeed&&record.density===settings.density;
  if(root.className!==staging.className)root.className=staging.className;if(root.title!==staging.title)root.title=staging.title;if(root.getAttribute('aria-label')!==staging.getAttribute('aria-label'))root.setAttribute('aria-label',staging.getAttribute('aria-label'));
  const feed=reuse?oldFeed:nextFeed;
- if(feed){if(!reuse||record.transcriptKey!==record.nextTranscriptKey)syncTranscript(feed,nextFeed._units||[],record.session.id,'wall',[...nextFeed.children]);if(settings.density==='full'&&record.session.local)bindCardFeed(feed,record);}
+ if(feed){if(!reuse||record.transcriptKey!==record.nextTranscriptKey)syncTranscript(feed,nextFeed._units||[],record.session.id,'wall',[...nextFeed.children]);if(!reuse)bindCardFeed(feed,record);}
  if(reuse){
   const siblings=[...staging.children].filter(child=>child!==nextFeed),patched=reconcileMetadata(root,siblings,oldFeed);
   const before=staging.children.length&&[...staging.children].indexOf(nextFeed);
   const desired=[...patched.slice(0,before),oldFeed,...patched.slice(before)];syncChildren(root,desired);
   if(saved){if(record.deferGeometryRestore)record.pendingScrollRestore=saved;else{record.restoring=true;restoreScroll(feed,saved,!!record.prependingOlder);record.lastScrollTop=feed.scrollTop;record.restoring=false;}}
+ }else if(staging.classList.contains('overview-session-row')){
+  syncChildren(root,reconcileMetadata(root,[...staging.children],null));
  }else root.replaceChildren(...staging.children);
  record.feed=feed;record.density=settings.density;record.transcriptKey=record.nextTranscriptKey;record.needsScroll=!!feed&&!reuse;
+}
+function cardPreviewUnits(session){
+ const timeline=session.timeline||[];
+ const messages=(session.conversation_preview||timeline)
+  .filter(unit=>['user','assistant','collaborator'].includes(unit.kind)).slice(-2);
+ const activity=timeline.findLast(unit=>unit.kind==='group'||unit.kind==='reasoning');
+ if(activity&&(!messages.length||activity.sequence>=messages[0].sequence)){
+  messages.push(activity);
+  messages.sort((a,b)=>a.sequence-b.sequence);
+ }
+ return messages;
+}
+function addCardLive(units,session){
+ if(session.status==='running'&&!units.some(unit=>unit.pending_count)){
+  const pending=session.pending_call;
+  units.push({kind:'live',mode:pending?'tool':'thinking',sequence:'card-live',
+   since:pending?.timestamp??session.drafting_since,pending_call:pending});
+ }
+ return units;
+}
+function cardTranscriptKey(session,record){
+ const medium=settings.density==='medium';
+ const live=medium&&session.status==='running'?[session.pending_call,session.drafting_since]:null;
+ if(record.history)return JSON.stringify(['history',settings.density,record.historyRevision,session.status,session.turn_start,live]);
+ if(medium)return JSON.stringify([cardPreviewUnits(session),live]);
+ return JSON.stringify(session.timeline||[]);
 }
 function cardFor(s){
  let record=cards.get(s.id);
@@ -368,12 +631,26 @@ function cardFor(s){
   root.onkeydown=e=>{if(e.target===root&&['Enter',' '].includes(e.key)){e.preventDefault();openTask(s.id,root);}};
   record={root,signature:'',keys:new Set(),arriving:true};cards.set(s.id,record);
  }
- record.session=s;const signature=JSON.stringify([s,record.historyRevision||0,settings.density,settings.view==='split'&&selected===s.id]);
+ record.session=s;
+ const list=settings.view!=='wall',active=settings.view==='split'&&selected===s.id;
+ const signature=JSON.stringify(list?[settings.view,s.title,s.id,s.cwd,s.project,s.status,s.requestLabel,active]:
+  [settings.view,s,record.historyRevision||0,settings.density]);
  if(signature===record.signature)return record.root;
- record.nextTranscriptKey=settings.density==='medium'?JSON.stringify(s.conversation_preview||s.timeline||[]):record.history?'history:'+record.historyRevision+':'+s.status+':'+s.turn_start:JSON.stringify(s.timeline||[]);
+ if(list){
+  const row=node('div',undefined,'card overview-session-row status-'+s.status+(active?' selected':''));
+  const name=sessionTitle(s),status=s.requestLabel||labels[s.status]||s.status;
+  row.title=[s.title,s.cwd,s.id].filter(Boolean).join('\n');row.setAttribute('aria-label',name+' · '+status);
+  const main=node('div',undefined,'overview-session-main');
+  main.append(node('span',name,'overview-session-name'));
+  if(s.project)main.append(node('span',s.project,'overview-session-project'));
+  row.append(main,node('span',status,'status-badge '+(s.requestLabel?'waiting':s.status)));
+  record.nextTranscriptKey=null;commitCard(record,row,null);record.signature=signature;return record.root;
+ }
+ const medium=settings.density==='medium';
+ record.nextTranscriptKey=cardTranscriptKey(s,record);
  const oldFeed=record.root.querySelector('.feed'),changed=record.transcriptKey!==record.nextTranscriptKey,measurement=record.frameMeasurement,saved=measurement?measurement.saved:changed?saveScroll(oldFeed):null,top=measurement?measurement.top:changed?(oldFeed?.scrollTop||0):(record.top||0),follow=measurement?measurement.follow:changed?followsEnd(oldFeed):record.follow;
- const root=node('div');root.className='card '+settings.density+' status-'+s.status+(s.status!=='running'?' finished':'')+(settings.view==='split'&&selected===s.id?' selected':'');root.title=s.title+'\n'+(s.cwd||'')+'\n'+s.id;root.setAttribute('aria-label',s.title+' · '+(labels[s.status]||s.status));
- const title=node('div',undefined,'card-title');title.append(node('i',undefined,'dot '+s.status),node('span',displayTitle(s.title)),node('small',labels[s.status]||s.status,'status-badge '+s.status));
+ const root=node('div');root.className='card '+settings.density+' status-'+s.status+(s.status!=='running'?' finished':'');root.title=s.title+'\n'+(s.cwd||'')+'\n'+s.id;root.setAttribute('aria-label',s.title+' · '+(labels[s.status]||s.status));
+ const title=node('div',undefined,'card-title');title.append(node('i',undefined,'dot '+s.status),node('span',sessionTitle(s)),node('small',s.requestLabel||labels[s.status]||s.status,'status-badge '+(s.requestLabel?'waiting':s.status)));
  if(s.status==='loading'){
   root.classList.add('loading-card');root.append(title);const skeleton=node('div',undefined,'skeleton');skeleton.setAttribute('aria-label','Đang đọc lịch sử phiên');skeleton.append(node('span'),node('span'),node('span'));root.append(skeleton);commitCard(record,root,saved);record.signature=signature;return record.root;
  }
@@ -384,19 +661,30 @@ function cardFor(s){
   const chips=node('div',undefined,'chips card-accounts'),accounts=[s.current_account,...(s.accounts||[]).filter(a=>a!==s.current_account)].filter(Boolean);
   const drawAccounts=()=>{const s=record.session,accounts=[s.current_account,...(s.accounts||[]).filter(a=>a!==s.current_account)].filter(Boolean);chips.replaceChildren();const expanded=expandedAccounts.has(s.id),shown=expanded?accounts:accounts.slice(0,1);chips.classList.toggle('expanded',expanded);for(const account of shown){const current=account===s.current_account,c=node('span',account+(current?' · '+speedText(s.current_speed_tps):''),'chip'+(current?' current':'')+(current&&s.current_speed_tps!=null&&s.current_speed_tps<15?' slow':''));c.title=s.account_titles?.[account]||account;chips.append(c);}if(accounts.length>1){const more=node('button',expanded?'Thu gọn':'+'+(accounts.length-1),'chip more-button');more.onclick=event=>{event.stopPropagation();if(expanded)expandedAccounts.delete(s.id);else expandedAccounts.add(s.id);drawAccounts();};chips.append(more);}if(!accounts.length)chips.append(node('span','Chưa có yêu cầu','chip'));};drawAccounts();root.append(chips);
   const counts=node('div',undefined,'counters');counts.append(node('span',num(s.requests)+' yêu cầu'),node('span',short(s.tokens)+' token'),node('span',num(s.errors)+' lỗi',s.errors?'error':''));
-  const feed=node('div',undefined,'feed chat-feed');feed.tabIndex=0;feed.setAttribute('aria-label','Nội dung mới nhất');if(record.unitsKey!==record.nextTranscriptKey){record.units=(settings.density==='medium'?(s.conversation_preview||s.timeline||[]):record.history?historyUnits(record.history.values(),s):(s.timeline||[])).filter(u=>u.kind!=='live');record.unitsKey=record.nextTranscriptKey;}const allUnits=record.units;const entries=settings.density==='medium'?allUnits.slice(-2):allUnits;
+  const feed=node('div',undefined,'feed chat-feed');feed.tabIndex=0;feed.setAttribute('aria-label','Nội dung mới nhất');
+  if(record.unitsKey!==record.nextTranscriptKey){
+   const units=record.history?historyUnits(record.history.values(),s):medium?cardPreviewUnits(s):(s.timeline||[]).filter(u=>u.kind!=='live');
+   record.units=medium?addCardLive(units,s):units;
+   record.unitsKey=record.nextTranscriptKey;
+  }
+  const entries=record.units;
   if(settings.density==='full'&&s.local){
    if(!record.history||record.historyBefore>0){const older=node('button',record.historyLoading?'Đang tải…':'↑ Tải phần cũ hơn','older-history');older.disabled=!!record.historyLoading;older.onclick=e=>{e.stopPropagation();loadCardHistory(record,true);};feed.append(older);}
 
   }
   const keys=new Set(entries.map(unitKey));feed._units=entries;  if(!entries.length&&!hasLive(s))feed.append(node('div',s.request_only?'Chỉ có thống kê yêu cầu API; chưa có lịch sử hội thoại.':s.status==='loading'?'Đang đọc lịch sử phiên…':'Chưa có nội dung hội thoại.','empty'));
   root.append(feed);
-  const footer=node('div',undefined,'card-footer');footer.append(counts);if(hasLive(s)||s.status==='idle')footer.append(liveRow(s));root.append(footer);
+  const footer=node('div',undefined,'card-footer');footer.append(counts);
+  if((hasLive(s)&&(!medium||settings.view==='rows'))||s.status==='idle')footer.append(liveRow(s));
+  root.append(footer);
   record.keys=keys;record.feed=feed;record.follow=follow;record.top=top;
  }
  commitCard(record,root,saved);if(record.previousStatus&&record.previousStatus!==s.status)animateNode(record.root.querySelector('.status-badge'),[{opacity:.3,transform:'translateY(3px)'},{opacity:1,transform:'translateY(0)'}],{duration:200});record.previousStatus=s.status;record.signature=signature;return record.root;
 }
 function historyLoadAhead(scroll){return Math.max(600,scroll.clientHeight*3);}
+function canPageCard(record){
+ return settings.view==='wall'&&record.session?.local&&['medium','full'].includes(settings.density);
+}
 function bufferedHistoryPage(owner,id,before=null,latest=0){
  const field=before==null?'historyTailPage':'historyPage',key=id+':'+(before==null?'tail:'+latest:before);
  if(owner[field]?.key===key)return owner[field].promise;
@@ -411,21 +699,30 @@ async function takeHistoryPage(owner,id,before=null,latest=0){
  return page;
 }
 function warmCardHistory(record){
- if(settings.density!=='full'||!record.session?.local||record.historyLoading||record.history&&record.historyBefore===0)return;
+ if(!canPageCard(record)||!record.feed?.isConnected||record.historyLoading||record.history&&record.historyBefore===0)return;
  bufferedHistoryPage(record,record.session.id,record.history?record.historyBefore:null,record.session.entries_seen||0).catch(()=>{});
 }
 async function loadCardHistory(record,older=false){
- if(record.historyLoading||!record.session?.local||(older&&record.history&&record.historyBefore===0))return;
+ if(record.historyLoading||!canPageCard(record)||!record.feed?.isConnected||(older&&record.history&&record.historyBefore===0))return;
  const s=record.session,id=s.id;record.historyLoading=true;
  const button=record.feed?.querySelector('.older-history');if(button){button.disabled=true;button.textContent='Đang tải…';}
  try{
-  const page=await takeHistoryPage(record,id,older&&record.history?record.historyBefore:null,s.entries_seen||0);if(cards.get(id)!==record)return;
+  const page=await takeHistoryPage(record,id,older&&record.history?record.historyBefore:null,s.entries_seen||0);
+  if(cards.get(id)!==record||!canPageCard(record)||!record.feed?.isConnected)return;
   const version=JSON.stringify(page.history_version);
-  if(page.reset){record.history=null;record.signature='';return;}
-  if(!record.history||record.historyVersion!==version){record.history=new Map();record.historyBefore=page.before;}
-  const priorLast=Math.max(0,...record.history.keys());
-  const add=part=>{for(const e of part.entries)record.history.set(e.sequence,e);record.historyBefore=Math.min(record.historyBefore,part.before);};
-  add(page);record.historyVersion=version;record.historySeen=page.entries_seen??page.end;record.historyStatus=s.status;
+  if(page.reset){record.history=null;record.signature='';cardFor(record.session);return;}
+  if(!record.history||record.historyVersion!==version){
+   record.history=new Map();
+   record.historyBefore=page.before;
+   record.historyEnd=0;
+  }
+  const priorLast=record.historyEnd;
+  const add=part=>{
+   for(const entry of part.entries)record.history.set(entry.sequence,entry);
+   record.historyBefore=Math.min(record.historyBefore,part.before);
+   record.historyEnd=Math.max(record.historyEnd,part.end);
+  };
+  add(page);record.historyVersion=version;record.historySeen=record.historyEnd;record.historyStatus=s.status;
   // Live updates may span more than one page after a suspended browser tab.
   if(!older&&priorLast){let cursor=page.before;while(cursor>priorLast){const gap=params();gap.set('id',id);gap.set('before',cursor);const part=await api('/api/history',gap);if(cards.get(id)!==record||JSON.stringify(part.history_version)!==version)break;add(part);if(part.before>=cursor)break;cursor=part.before;}}
   record.historyRevision=(record.historyRevision||0)+1;record.signature='';record.prependingOlder=older;
@@ -444,13 +741,15 @@ function place(parent,child,index){
 }
 function renderCollection(data,targetCollection=null){
  if(window.chatShell&&!targetCollection){window.chatShell.update(data);return;}
- const collection=targetCollection||$('collection'),scrollport=targetCollection?.parentElement||(settings.view==='split'?collection:$('workspace')),oldTop=scrollport.scrollTop,scrollY=window.scrollY;
+ const collection=targetCollection||$('collection'),overviewScroll=targetCollection?.closest('.overview-content');
+ const scrollport=overviewScroll?(settings.view==='split'?collection.parentElement:overviewScroll):(settings.view==='split'?collection:$('workspace'));
+ const oldTop=scrollport.scrollTop,scrollY=window.scrollY;
  const {sessions,groups,hidden}=visibleGroups(data,settings),liveGroups=new Set(),liveCards=new Set();
  // Read geometry for all changed feeds first. Mutating one card and then
  // measuring the next forced one synchronous layout per card during polling.
  const measured=[];
  for(const session of sessions){const record=cards.get(session.id);if(!record?.feed?.isConnected)continue;
-  const next=settings.density==='medium'?JSON.stringify(session.conversation_preview||session.timeline||[]):record.history?'history:'+record.historyRevision+':'+session.status+':'+session.turn_start:JSON.stringify(session.timeline||[]);
+  const next=cardTranscriptKey(session,record);
   const changed=record.transcriptKey!==next;
   record.frameMeasurement={saved:changed?saveScroll(record.feed):null,top:changed?record.feed.scrollTop:record.top,follow:changed?followsEnd(record.feed):record.follow};record.deferGeometryRestore=true;measured.push(record);
  }
@@ -480,7 +779,7 @@ function renderCollection(data,targetCollection=null){
  if(count.hidden!==!hidden)count.hidden=!hidden;if(count.textContent!==countText)count.textContent=countText;
 }
 function renderState(data){
- serverClockOffset=data.now-Date.now()/1000;lastData=data;window.chatShell?.update(data);setMetric($('running-count'),num(data.sessions.filter(s=>s.status==='running'&&(settings.source==='all'||!s.desktop)).length));
+ serverClockOffset=data.now-Date.now()/1000;lastData=data;window.chatShell?.update(data);setMetric($('running-count'),num(data.sessions.filter(s=>s.status==='running'&&matchesSessionSource(s,settings.source)).length));
  $('load-status').hidden=!data.loading_sessions;$('load-progress').hidden=!data.loading_sessions;$('load-label').textContent=data.discovery_complete?'Đang đọc '+num(data.parsed_sessions)+'/'+num(data.total_sessions)+' phiên':'Đang đọc danh sách phiên…';$('load-progress').max=Math.max(1,data.total_sessions||0);$('load-progress').value=data.parsed_sessions||0;
  for(const [prefix,key] of [['h','1h'],['d','24h']])for(const k of ['requests','tokens','errors']){const el=$(prefix+'-'+k);el.textContent=short(data.stats[key][k]);el.title=num(data.stats[key][k]);el.classList.toggle('error',k==='errors'&&data.stats[key][k]>0);}
  const health=data.pool_health||{},pct=v=>v==null?'—':v.toLocaleString('vi-VN',{maximumFractionDigits:1})+'%';
@@ -506,19 +805,28 @@ function buildTimeline(data,scroll,view){
  if(data.skipped_lines)wrap.append(node('p','Bỏ qua '+num(data.skipped_lines)+' dòng không hợp lệ.','note'));
  const units=view?.history?historyUnits(view.history.values(),s):data.timeline||[];wrap._units=[...units,...(view?.history?(data.timeline||[]).filter(u=>u.kind==='live'):[])];
  return wrap;
-}function requestSummary(s){return 'Yêu cầu Cockpit · '+num(s.requests)+' yêu cầu · '+((s.accounts||[]).join(', ')||'chưa có tài khoản')+' · '+num(s.tokens)+' token · '+num(s.errors)+' lỗi';}
+}function requestSummary(s){return 'Yêu cầu Cockdex · '+num(s.requests);}
 function warmDetailHistory(view){
  if(!view.id||!view.historyBefore||view.historyLoading)return;
  bufferedHistoryPage(view,view.id,view.historyBefore).catch(()=>{});
 }
+function fillEmptyDetail(view){
+ const scroll=view.root.querySelector('.detail-scroll');
+ if(!scroll?.isConnected||!view.historyBefore||view.historyLoading||view.historyError||view.autoFillScheduled)return;
+ const messages=[...scroll.querySelectorAll('.chat-message')].some(message=>message.style.display!=='none'&&message.textContent.trim());
+ if(messages&&(!scroll.clientHeight||scroll.scrollHeight>scroll.clientHeight+16))return;
+ const id=view.id;view.autoFillScheduled=true;
+ queueMicrotask(()=>{view.autoFillScheduled=false;if(view.id===id&&scroll.isConnected)loadOlder(view);});
+}
 async function loadOlder(view){
  if(view.historyLoading||!view.historyBefore||!view.id)return;const id=view.id,history=view.history,before=view.historyBefore;view.historyLoading=true;
- const button=view.root.querySelector('.older-history');if(button){button.disabled=true;button.textContent='Đang tải…';}
+ view.historyError=false;const button=view.root.querySelector('.older-history');if(button){button.disabled=true;button.textContent='Đang tải…';}
  try{const page=await takeHistoryPage(view,id,before);if(view.id!==id||view.history!==history)return;if(page.reset||JSON.stringify(page.history_version)!==view.historyVersion){view.history=null;view.signature='';refresh();return;}
+  if(page.before>=before)throw new Error('Máy chủ chưa trả thêm lịch sử');
   for(const entry of page.entries)history.set(entry.sequence,entry);view.historyBefore=page.before;
   view.signature='';view.prependingOlder=true;renderDetail(view.data,view);view.prependingOlder=false;
- }catch(error){if(button?.isConnected){button.textContent='Thử tải lại · '+error.message;button.disabled=false;}}
- finally{view.historyLoading=false;const current=view.root.querySelector('.older-history');if(current){current.disabled=false;current.textContent='Tải phần cũ hơn';}warmDetailHistory(view);}
+ }catch(error){view.historyError=true;if(button?.isConnected){button.textContent='Thử tải lại · '+error.message;button.disabled=false;}}
+ finally{view.historyLoading=false;const current=view.root.querySelector('.older-history');if(current&&!view.historyError){current.disabled=false;current.textContent='Tải phần cũ hơn';}warmDetailHistory(view);fillEmptyDetail(view);}
 }
 async function fillHistoryGaps(view){
  if(!view.history||view.gapLoading||!view.id)return;view.gapLoading=true;const id=view.id,history=view.history;
@@ -531,13 +839,14 @@ async function fillHistoryGaps(view){
  }}catch(error){$('connection').textContent='Lịch sử: '+error.message;}finally{view.gapLoading=false;}
 }
 function renderRequests(data,section,view){
- section.replaceChildren();const table=node('table'),head=node('thead'),row=node('tr');for(const h of ['Thời gian','Tài khoản','Model','Token','Độ trễ','Trạng thái / lỗi'])row.append(node('th',h));head.append(row);table.append(head);const body=node('tbody');
+ section.replaceChildren();const s=view.data?.session;if(s) section.append(node('p',num(s.tokens)+' token · '+num(s.errors)+' lỗi','request-totals'));const table=node('table'),head=node('thead'),row=node('tr');for(const h of ['Thời gian','Tài khoản','Model','Token','Độ trễ','Trạng thái / lỗi'])row.append(node('th',h));head.append(row);table.append(head);const body=node('tbody');
  for(const r of data.requests){const tr=node('tr');[when(r.timestamp),r.account,r.model,num(r.total_tokens),num(Math.round(r.latency_ms))+' ms',r.error?[r.http_status,r.error_message||'Lỗi'].filter(Boolean).join(' · '):r.http_status||'Thành công'].forEach((v,i)=>{const td=node('td',v,i===5&&r.error?'error':'');if(i===1)td.title=r.account_title||r.account;if(i===3)td.title='Vào: '+num(r.input_tokens)+' · Ra: '+num(r.output_tokens)+' · Cache: '+num(r.cached_tokens);if(i===2)td.title=[r.effort,r.tier].filter(Boolean).join(' · ');tr.append(td);});body.append(tr);}table.append(body);
- if(data.requests.length){const frame=node('div',undefined,'table-wrap');frame.append(table);section.append(frame);}else section.append(node('p','Chưa có yêu cầu Cockpit trong khoảng này.','note'));
+ if(data.requests.length){const frame=node('div',undefined,'table-wrap');frame.append(table);section.append(frame);}else section.append(node('p','Chưa có yêu cầu Cockdex trong khoảng này.','note'));
  const pager=node('div',undefined,'pager');pager.append(node('span',data.request_total?num(data.offset+1)+'–'+num(data.offset+data.requests.length)+' / '+num(data.request_total)+' yêu cầu':'0 yêu cầu'));
  for(const [label,offset,disabled] of [['← Trước',Math.max(0,data.offset-data.limit),data.offset===0],['Sau →',data.offset+data.limit,!data.has_more]]){const b=node('button',label);b.disabled=disabled;b.onclick=async()=>{const version=epoch,id=view.id,p=params();p.set('id',id);p.set('offset',offset);b.disabled=true;try{const d=await api('/api/requests',p);if(epoch===version&&view.id===id&&section.isConnected){view.offset=offset;view.signature='';renderRequests(d,section,view);}}catch(e){$('connection').textContent=e.message;b.disabled=false;}};pager.append(b);}section.append(pager);
 }
 function renderDetail(data,view){
+ window.monitorControl?.observeMessages?.(data.session.id,data.user_messages||data.history_entries||data.timeline||[]);
  if(view.historyId!==data.session.id){view.history=null;view.historyId=data.session.id;view.historyBefore=0;view.lastEntries=0;}
  const version=JSON.stringify(data.history_version);if(data.history_entries){if(!view.history||view.historyId!==data.session.id||view.historyVersion!==version||data.entries_seen<(view.lastEntries||0)){view.history=new Map();view.historyBefore=data.history_before;view.historyId=data.session.id;view.historyVersion=version;}for(const entry of data.history_entries)view.history.set(entry.sequence,entry);view.lastEntries=data.entries_seen;}
  view.data=data;const signature=JSON.stringify(data)+':'+(view.history?.size||0)+':'+view.historyBefore;if(view.signature===signature){fillHistoryGaps(view);return;}view.signature=signature;const prev=view.scrollSessionId===data.session.id?view.root.querySelector('.detail-scroll'):null,saved=saveScroll(prev);
@@ -547,11 +856,11 @@ function renderDetail(data,view){
  syncTranscript(timeline,nextTimeline._units||[],s.id,'detail',[...nextTimeline.children]);
  scroll.onscroll=()=>{const previous=view.lastScrollTop??scroll.scrollTop;view.lastScrollTop=scroll.scrollTop;if(view.restoring)return;if(scroll.scrollTop>previous&&scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<24)scroll._readingHistory=false;if(scroll.scrollTop<previous){scroll._readingHistory=true;if(scroll.scrollTop<historyLoadAhead(scroll)&&scroll.isConnected)loadOlder(view);}};
  scroll.onwheel=e=>{if(e.deltaY<0){scroll._readingHistory=true;if(scroll.scrollTop<historyLoadAhead(scroll)+Math.abs(e.deltaY))loadOlder(view);}};
- const requests=scroll.querySelector(':scope > .request-section')||node('details',undefined,'request-section');if(!requests.firstChild)requests.append(node('summary'),node('div'));setText(requests.firstChild,requestSummary(s));requests.open=state.requestsOpen;requests.ontoggle=()=>{state.requestsOpen=requests.open;};const requestSignature=JSON.stringify([data.requests,data.offset,data.limit,data.request_total,data.has_more]);if(requests._signature!==requestSignature){requests._signature=requestSignature;renderRequests(data,requests.lastChild,view);}syncChildren(scroll,[timeline,requests]);
+ const requests=scroll.querySelector(':scope > .request-section')||node('details',undefined,'request-section');if(!requests.firstChild)requests.append(node('summary'),node('div'));setText(requests.firstChild,requestSummary(s));requests.open=state.requestsOpen;requests.ontoggle=()=>{state.requestsOpen=requests.open;};const requestSignature=JSON.stringify([data.requests,data.offset,data.limit,data.request_total,data.has_more]);if(requests._signature!==requestSignature){requests._signature=requestSignature;renderRequests(data,requests.lastChild,view);}const controls=scroll.querySelector(':scope > .transcript-controls');syncChildren(scroll,[timeline,requests,...(controls?[controls]:[])]);
  if(prev){const oldHead=view.root.querySelector(':scope > .detail-head');if(oldHead)patchElement(oldHead,head);else view.root.insertBefore(head,scroll);}else view.root.replaceChildren(head,scroll);
  view.restoring=true;if(view.prependingOlder)scroll._readingHistory=true;if(saved)restoreScroll(scroll,saved,!!view.prependingOlder);else scroll.scrollTop=scroll.scrollHeight;view.lastScrollTop=scroll.scrollTop;view.restoring=false;view.scrollSessionId=s.id;
 
- warmDetailHistory(view);fillHistoryGaps(view);window.chatShell?.detailRendered(s);
+ warmDetailHistory(view);fillHistoryGaps(view);window.chatShell?.detailRendered(s);fillEmptyDetail(view);
 }
 function params(){return new URLSearchParams({window:settings.window});}
 async function api(path,p,signal){const controller=new AbortController(),abort=()=>controller.abort(),timeout=setTimeout(abort,25000);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();try{const r=await fetch(path+'?'+p,{cache:'no-store',signal:controller.signal}),data=await r.json();if(!r.ok)throw new Error(data.error||'Không đọc được dữ liệu');return data;}finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort);}}
@@ -566,6 +875,7 @@ function rememberDetail(view){
 function prepareDetail(view,id){
  rememberDetail(view);view.requestController?.abort();view.requestPromise=null;view.requestContext='';view.requestKey='';
  view.id=id;view.offset=0;view.signature='';view.detailWindow=settings.window;
+ view.historyError=false;
  const cached=recentDetails.get(settings.window+':'+id);
  if(cached){Object.assign(view,{history:cached.history,historyId:cached.historyId,historyBefore:cached.historyBefore,historyVersion:cached.historyVersion,lastEntries:cached.lastEntries});renderDetail(cached.data,view);const scroll=view.root.querySelector('.detail-scroll');if(scroll){scroll.scrollTop=cached.top;scroll._readingHistory=cached.reading;view.lastScrollTop=scroll.scrollTop;}}
  else{view.history=null;view.data=null;view.historyId=null;view.root.replaceChildren(node('div','Đang tải chi tiết…','placeholder'));}
@@ -598,7 +908,7 @@ async function refresh(){
  busy=true;queued=false;const version=epoch;
  try{
   const p=params();p.set('source',settings.source);
-  if(settings.view==='split')p.set('feeds','none');
+  if(settings.view==='split'||settings.density==='compact')p.set('feeds','none');
   else if(settings.density==='full'&&(activePage==='tasks'||activePage==='overview')){
    p.set('feeds','full');
    if(lastData&&lastData.window===settings.window)p.set('feed_ids',visibleGroups(lastData,settings).groups.flatMap(g=>g.items.map(s=>s.id)).slice(0,60).join(','));
@@ -609,17 +919,17 @@ async function refresh(){
    else if(fullFeeds.has(s.id))s.timeline=fullFeeds.get(s.id);
   }
   const present=new Set(data.sessions.map(s=>s.id));for(const id of fullFeeds.keys())if(!present.has(id))fullFeeds.delete(id);
-  renderState(data);
+  renderState(data);window.CockdexStartup?.complete();
   const work=[];
   const active=overlayId?views.overlay:['tasks','overview'].includes(activePage)&&settings.view==='split'&&selected?views.panel:null;
-  if(active&&!window.monitorControl?.owns(active.id)){const id=active.id,s=data.sessions.find(s=>s.id===id),key=JSON.stringify([id,settings.window,active.offset,s?.entries_seen,s?.status,s?.requests,s?.tokens,s?.errors,s?.pending_calls]);
+  if(active&&!window.monitorControl?.owns(active.id)){const id=active.id,s=data.sessions.find(s=>s.id===id),key=JSON.stringify([id,settings.window,active.offset,s?.entries_seen,s?.status,s?.requests,s?.tokens,s?.errors,s?.pending_calls,s?null:Math.floor(Date.now()/3000)]);
    if(active.requestKey!==key||!active.signature)work.push(requestDetail(active,key));
   }
-  const histories=[...cards.values()].filter(c=>['tasks','overview'].includes(activePage)&&c.history&&c.feed?.isConnected&&(c.historySeen!==c.session.entries_seen||c.historyStatus!==c.session.status));
+  const histories=[...cards.values()].filter(c=>['tasks','overview'].includes(activePage)&&canPageCard(c)&&c.history&&c.feed?.isConnected&&(c.historySeen!==c.session.entries_seen||c.historyStatus!==c.session.status));
   let cursor=0;for(let i=0;i<Math.min(3,histories.length);i++)work.push((async()=>{while(cursor<histories.length&&version===epoch){const card=histories[cursor++];await loadCardHistory(card);}})());
   await Promise.all(work);
   $('connection-dot').className='dot online';setText($('connection'),'Cập nhật '+new Date().toLocaleTimeString('vi-VN',{hour12:false}));
- }catch(e){$('connection-dot').className='dot stopped';setText($('connection'),'Mất kết nối · '+e.message);}
+ }catch(e){window.CockdexStartup?.failed();$('connection-dot').className='dot stopped';setText($('connection'),'Mất kết nối · '+e.message);}
  finally{busy=false;if(!document.hidden)timer=setTimeout(refresh,queued||version!==epoch?0:lastData?.loading_sessions?800:3000);}
 }
 function renderAccounts(data){
@@ -706,6 +1016,7 @@ window.addEventListener('hashchange',readHash);document.addEventListener('visibi
 setInterval(()=>{if(document.hidden)return;for(const el of document.querySelectorAll('[data-clock]'))updateClock(el);},1000);
 function startMonitor(){applyView();readHash();refresh();}
 </script>
+<script src="/form-fields.js"></script>
 <script src="/control.js"></script>
 <script src="/view-options.js"></script>
 <script src="/accounts.js"></script>

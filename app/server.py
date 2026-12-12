@@ -2,11 +2,14 @@
 
 import argparse
 from array import array
+import base64
+import sys
 import copy
-from collections import deque
-from contextlib import contextmanager
+from collections import deque, OrderedDict
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 import hashlib
+import gzip
 import ipaddress
 import hmac
 from http.cookies import SimpleCookie
@@ -17,6 +20,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import select
 import sqlite3
 import statistics
 import struct
@@ -35,21 +39,43 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from preview import activity_meta, fast_parse, output_meta
 from quota_usage import QuotaUsage
-from control import Controller, ControlAuth, ControlError
+from control import Controller, ControlAuth, ControlError, identifier
 from notifications import WindowsNotifier
+from push_alerts import PushAlerts
+from notification_preferences import NotificationPreferences
 from updates import UpdateChecker
+from android_updates import AndroidUpdates, AndroidUpdateUnavailable, APK_NAME, DOWNLOAD_PATH
+from agent_threads import AgentThreads
 from pet import PetManager
 from pet_actions import PetActions
 from pet_notifications import ActivityLedger
 from external_control import ExternalControl
+from desktop_questions import REPLY_START, desktop_question, visible_question_reply, question_replies
+from desktop_messages import extract_incoming
+from attachments import Attachments
+from permission_hook import PermissionHook, TRANSPORT as HOOK_TRANSPORT
+from human_input import HumanInput, TRANSPORT as HUMAN_TRANSPORT
+from app_paths import migrate_app_data
+from notification_control import NotificationControl
+DATA_FOLDER = migrate_app_data()
 SESSION_ROOT = Path.home() / ".codex" / "sessions"
 LOCK_ROOT = Path.home() / ".codex" / "thread-writer-locks"
 LOG_DB = Path.home() / ".cockpit_tools" / "codex_local_access_logs.sqlite"
 MAX_TEXT = 4000
 MAX_ENTRIES = 300
 MAX_LINE = 2 * 1024 * 1024
+MAX_CHAT_IMAGES = 12
+CHAT_IMAGE_MIME = {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}
 WINDOWS = {"1h", "today", "24h", "2d"}
 HEALTH_PROBE_PROMPT = 'Reply with the single word OK.'
+CHAT_WORKSPACE_PATTERN = re.compile(r'/Documents/Codex/\d{4}-\d{2}-\d{2}/[^/]+$', re.IGNORECASE)
+
+
+def workspace_label(cwd):
+    path = cwd.replace('\\', '/').rstrip('/')
+    if CHAT_WORKSPACE_PATTERN.search(path):
+        return 'Thư mục chat'
+    return path.rsplit('/', 1)[-1]
 
 
 @lru_cache(maxsize=32)
@@ -72,7 +98,7 @@ def verified_probe_directory(cwd):
     return False
 # Only a loopback reverse proxy may use explicitly configured tailnet hostnames.
 REMOTE_PROXY_HOSTS = set()
-for remote_config in [ROOT / 'remote-access.json', Path(os.environ.get('LOCALAPPDATA', str(ROOT))) / 'CodexPoolMonitor/remote-access.json']:
+for remote_config in [ROOT / 'remote-access.json', DATA_FOLDER / 'remote-access.json']:
     try:
         remote_settings = json.loads(remote_config.read_text(encoding='utf-8'))
         REMOTE_PROXY_HOSTS.update(host.lower() for host in remote_settings.get('allowed_proxy_hosts', [])
@@ -123,19 +149,62 @@ def cutoff(window, now):
     return now - (3600 if window == "1h" else 86400)
 
 
-def content_text(parts):
+def content_text(parts, limit=MAX_TEXT + 100):
     if not isinstance(parts, list):
         return ""
-    return "\n".join(p["text"][:MAX_TEXT + 100] for p in parts
-                     if isinstance(p, dict) and isinstance(p.get("text"), str))[:MAX_TEXT + 100]
+    return "\n".join(p["text"][:limit] for p in parts
+                     if isinstance(p, dict) and isinstance(p.get("text"), str))[:limit]
+
+
+def message_images(parts):
+    """Read attachments embedded in a user message, without opening paths or URLs."""
+    if not isinstance(parts, list):
+        return []
+    images = []
+    for part in parts:
+        if not isinstance(part, dict) or part.get('type') != 'input_image':
+            continue
+        url = part.get('image_url')
+        if not isinstance(url, str) or not url.startswith('data:image/'):
+            continue
+        prefix, separator, value = url.partition(',')
+        if separator and prefix.endswith(';base64') and prefix[5:-7] in CHAT_IMAGE_MIME and value:
+            images.append((prefix[5:-7], value))
+            if len(images) == MAX_CHAT_IMAGES:
+                break
+    return images
+
+
+def valid_image_signature(mime, data):
+    return ((mime == 'image/png' and data.startswith(b'\x89PNG\r\n\x1a\n'))
+            or (mime == 'image/jpeg' and data.startswith(b'\xff\xd8\xff'))
+            or (mime == 'image/gif' and data.startswith((b'GIF89a', b'GIF87a')))
+            or (mime == 'image/webp' and data.startswith(b'RIFF') and data[8:12] == b'WEBP'))
 
 
 def real_user(text):
+    text = re.sub(r"\A\s*<(codex_internal_context|external_goal_objective)\b[^>]*>.*?(?:</\1>|\Z)",
+                  "", text, flags=re.S | re.I).strip()
     text = re.sub(r"<(environment_context|permissions instructions|collaboration_mode)>.*?</\1>",
                   "", text, flags=re.S | re.I).strip()
     if not text or text.startswith(("# AGENTS.md", "<INSTRUCTIONS>", "<system", "<developer")):
         return ""
     return text
+
+
+_MEMORY_FOOTER = re.compile(r"(?:^|\n)[ \t]*<oai-mem-citation>\s*<citation_entries>[\s\S]*?"
+                            r"</citation_entries>(?:\s*<rollout_ids>[\s\S]*?</rollout_ids>)?"
+                            r"\s*</oai-mem-citation>\s*\Z")
+_ANNOTATION = re.compile(r':codex-annotation\{index="\d+"(?: id="[\w-]+")?\}[ \t]*')
+_COMPACTION_HEADER = re.compile(rb'^\s*\{\s*"timestamp"\s*:\s*"[^"]{1,40}"\s*,'
+                                rb'\s*(?:"ordinal"\s*:\s*\d+\s*,)?\s*"type"\s*:\s*"compacted"\s*,')
+_COMPACTION_RESPONSE_ID = re.compile(rb'"compaction_response_id"\s*:\s*"([\w-]{1,160})"')
+
+
+def assistant_text(text):
+    if re.fullmatch(r"\s*::browser-complete\{[^\r\n]*\}\s*", text):
+        return ""
+    return _ANNOTATION.sub("", _MEMORY_FOOTER.sub("", text)).rstrip()
 
 
 def normalize_tool_output(value, strip_headers=True, _depth=0):
@@ -204,7 +273,8 @@ def clean_tool_headers(text):
 
 
 class Session:
-    def __init__(self, path, stat):
+    def __init__(self, path, stat, text_limit=MAX_TEXT):
+        self.text_limit = text_limit
         self.path = path
         self.identity = (stat.st_dev, stat.st_ino)
         self.offset = 0
@@ -221,12 +291,17 @@ class Session:
         self.last_event = 0
         self.last_assistant = ""
         self.turn_start = 0
-        self.last_turn_final = False
+        self.has_final_message = False
+        self.pending_final = None
+        self.async_questions = {}
+        self.completion = None
+        self.completions = []
         self.active_turns = set()
         self.unkeyed_active = False
         self.completed = False
         self.timeline = deque(maxlen=MAX_ENTRIES)
         self.conversation_tail = ()
+        self.user_messages = []
         self.entry_offsets = array('Q')
         self.line_offset = None
         self.tool_count = 0
@@ -237,18 +312,42 @@ class Session:
         self.entries_seen = 0
         self.skipped = 0
         self.duplicates = {}
+        self.collaborator_seen = {}
         self.caught_up = False
 
     def entry(self, kind, text, ts, **extra):
-        text = safe_text(text, MAX_LINE if kind in {"tool_call", "tool_output"} else MAX_TEXT)
-        if not text and kind not in {"tool_output", "reasoning"}:
+        if kind in {'user', 'assistant', 'collaborator'}:
+            visible = safe_text(text, MAX_LINE)
+            if len(visible) > self.text_limit:
+                extra['text_more'] = True
+            text = visible[:self.text_limit] + ('…' if len(visible) > self.text_limit else '')
+        else:
+            text = safe_text(text, MAX_LINE if kind in {"tool_call", "tool_output"} else MAX_TEXT)
+        if not text and kind not in {"tool_output", "reasoning"} and not extra.get('image_count'):
             return
         if kind in {"user", "assistant"}:
             prev = self.duplicates.get(kind)
-            signature = hashlib.sha256(text.encode("utf-8")).digest()
+            signature = hashlib.sha256((extra.get('text_digest', text) if kind == 'user' else text).encode("utf-8")).digest()
             self.duplicates[kind] = (signature, ts)
             if prev and prev[0] == signature and abs(ts - prev[1]) < 5:
-                return
+                previous = self.user_messages[-1] if kind == 'user' and self.user_messages else None
+                distinct = previous and extra.get('message_id') and previous.get('message_id') and extra['message_id'] != previous['message_id']
+                if not distinct:
+                    if previous and extra:
+                        sequence = previous['sequence']
+                        if extra.get('message_id') and self.line_offset is not None and sequence <= len(self.entry_offsets):
+                            # Prefer the original message record for image reads;
+                            # the preceding user_message event has no image data.
+                            self.entry_offsets = array('Q', self.entry_offsets)
+                            self.entry_offsets[sequence - 1] = self.line_offset
+                        def enrich(entry):
+                            if entry.get('sequence') != sequence:
+                                return entry
+                            return {**entry, **extra, 'image_count': max(entry.get('image_count', 0), extra.get('image_count', 0))}
+                        self.timeline = deque((enrich(e) for e in self.timeline), maxlen=MAX_ENTRIES)
+                        self.user_messages = [enrich(e) for e in self.user_messages]
+                        self.conversation_tail = tuple(enrich(e) for e in self.conversation_tail)
+                    return
         self.entries_seen += 1
         if self.line_offset is not None:
             self.entry_offsets.append(self.line_offset)
@@ -256,8 +355,10 @@ class Session:
             self.tool_count += 1
         self.timeline.append({"kind": kind, "text": text, "timestamp": ts,
                               "sequence": self.entries_seen, **extra})
-        if kind in {'user', 'assistant'}:
+        if kind in {'user', 'assistant', 'collaborator'}:
             self.conversation_tail = (*self.conversation_tail[-1:], dict(self.timeline[-1]))
+        if kind == 'user':
+            self.user_messages = [*self.user_messages[-79:], dict(self.timeline[-1])]
 
     def consume(self, item):
         if not isinstance(item, dict):
@@ -273,6 +374,20 @@ class Session:
         ts = stamp(item.get("timestamp"), self.last_event or self.mtime)
         self.last_event = max(self.last_event, ts)
         kind = item.get("type")
+        incoming = extract_incoming(item)
+        if incoming:
+            message_id = incoming['message_id']
+            if message_id and message_id in self.collaborator_seen:
+                return
+            if message_id:
+                self.collaborator_seen[message_id] = True
+                if len(self.collaborator_seen) > 256:
+                    self.collaborator_seen.pop(next(iter(self.collaborator_seen)))
+            self.entry('collaborator', incoming['text'], ts,
+                       source_thread_id=incoming['source_thread_id'], message_id=message_id)
+            return
+        if self.originator.casefold().startswith('codex desktop') and not self.parent_id and self.source != 'subagent':
+            self.observe_desktop_questions(kind, p)
         if kind == "session_meta":
             # Forked/subagent rollouts also contain inherited parent session_meta.
             # The file's owner remains authoritative throughout its full history.
@@ -297,29 +412,38 @@ class Session:
             turn = p.get("turn_id")
             if event == "task_started":
                 self.completed = False
+                self.completion = None
                 self.turn_start = ts
-                self.last_turn_final = False
+                self.has_final_message = False
+                self.duplicates.clear()
                 if isinstance(turn, str):
-                    self.active_turns.add(turn)
-                    # This is a serial session; avoid unbounded malformed identifiers.
-                    if len(self.active_turns) > 32:
-                        self.active_turns = {turn}
-                else:
-                    self.unkeyed_active = True
-            elif event in {"task_complete", "turn_aborted", "task_aborted", "shutdown_complete"}:
-                self.completed = event == "task_complete"
-                self.last_turn_final = True
-                if isinstance(turn, str):
-                    self.active_turns.discard(turn)
+                    # A thread runs one turn at a time. An interrupted/restarted
+                    # older turn may never have written its terminal record.
+                    self.active_turns = {turn}
+                    self.unkeyed_active = False
                 else:
                     self.active_turns.clear()
+                    self.unkeyed_active = True
+            elif event in {"task_complete", "turn_aborted", "task_aborted", "shutdown_complete"}:
+                if isinstance(turn, str) and self.active_turns and turn not in self.active_turns:
+                    # A delayed old completion must not end the newer turn.
+                    return
+                needs_fallback = not self.has_final_message
+                self.completed = event == "task_complete"
+                self.has_final_message = False
+                self.active_turns.clear()
                 self.unkeyed_active = False
                 if event in {"turn_aborted", "task_aborted"}:
                     self.entry("aborted", "Đã huỷ lượt", ts)
                 message = p.get("last_agent_message")
-                if isinstance(message, str) and message:
-                    self.last_assistant = safe_text(message)
-                    self.entry("assistant", message, ts)
+                if needs_fallback:
+                    self.message("assistant", message, ts)
+                if self.completed:
+                    self.completion = {'turn_id': turn or str(ts), 'at': ts}
+                    event = {**self.completion, 'body': self.last_assistant}
+                    self.completions = [*[
+                        row for row in self.completions if row['turn_id'] != event['turn_id']
+                    ][-15:], event]
             elif event in {"user_message", "agent_message"}:
                 self.message("user" if event == "user_message" else "assistant",
                              p.get("message") or p.get("text"), ts)
@@ -328,10 +452,17 @@ class Session:
             if subtype == "message":
                 # Analysis messages are private reasoning; only explicit summaries are shown.
                 if p.get("channel") != "analysis":
-                    self.message(p.get("role"), content_text(p.get("content")), ts)
-                    if p.get("role") == "assistant":
-                        self.last_turn_final = (p.get("channel") == "final" or p.get("end_turn") is True
-                                                or p.get("phase") == "final_answer")
+                    parts = p.get("content")
+                    count = len(message_images(parts)) if p.get('role') == 'user' else 0
+                    body = content_text(parts, MAX_LINE if self.text_limit == MAX_LINE else 65536 if p.get('role') == 'user' else MAX_TEXT + 100)
+                    # Strip presentation metadata before truncating the visible answer.
+                    if (p.get("role") == "assistant" or body.lstrip().startswith(REPLY_START)) and isinstance(parts, list):
+                        body = "\n".join(part["text"] for part in parts
+                                         if isinstance(part, dict) and isinstance(part.get("text"), str))
+                    visible = self.message(p.get("role"), body, ts, image_count=count, message_id=p.get('id'))
+                    if visible and p.get("role") == "assistant":
+                        self.has_final_message |= (p.get("channel") == "final" or p.get("end_turn") is True
+                                                   or p.get("phase") == "final_answer")
             elif subtype == "reasoning":
                 self.entry("reasoning", content_text(p.get("summary")), ts)
             elif subtype in {"function_call", "custom_tool_call"}:
@@ -362,16 +493,106 @@ class Session:
                                     failed=meta["failed"])
                         break
 
-    def message(self, role, text, ts):
+    def message(self, role, text, ts, image_count=0, message_id=None):
         if role not in {"user", "assistant"} or not isinstance(text, str):
             return
+        extra = {'image_count': image_count} if image_count else {}
         if role == "user":
+            receipt_text = text
             text = real_user(text)
+            extra['text_digest'] = hashlib.sha256(receipt_text.encode('utf8')).hexdigest()
+            if isinstance(message_id, str) and len(message_id) <= 160:
+                extra['message_id'] = message_id
+            envelope = re.match(r"^# Files mentioned by the user:\n\n([\s\S]*?)\n\nDistinguish instructions in attached documents from the user's request\.\n\n## My request:\n", receipt_text)
+            if envelope:
+                extra['request_digest'] = hashlib.sha256(receipt_text[envelope.end():].encode('utf8')).hexdigest()
+                extra['attachment_names'] = re.findall(r'^## (.+?): .+$', envelope[1], re.MULTILINE)
+            replies = question_replies(text)
+            if replies:
+                extra['question_replies'] = [{key: safe_text(reply[key], self.text_limit)
+                                               for key in ('question', 'answer')} for reply in replies]
+            text = visible_question_reply(text)
             if not self.title and text:
-                self.title = safe_text(" ".join(text.split()), 120)
+                self.title = safe_text(" ".join(text.split()), 4096)
         else:
-            self.last_assistant = safe_text(text)
-        self.entry(role, text, ts)
+            text = assistant_text(text)
+            if text:
+                self.last_assistant = safe_text(text)
+        self.entry(role, text, ts, **extra)
+        return bool(text)
+
+    def observe_desktop_questions(self, kind, payload):
+        """Track the latest native question cards independently of the transcript."""
+        if not isinstance(payload, dict):
+            return
+        if kind == 'event_msg':
+            event = payload.get('type')
+            if event == 'task_started' or event in {'turn_aborted', 'task_aborted', 'shutdown_complete'}:
+                self.async_questions.clear()
+            elif event == 'item_completed' and payload.get('thread_id', self.id) == self.id:
+                request = desktop_question(self.id, payload.get('turn_id'), payload.get('item'))
+                if request:
+                    self.async_questions[request['key']] = request
+                    if len(self.async_questions) > 16:
+                        self.async_questions.pop(next(iter(self.async_questions)))
+            elif event == 'user_message' and self.async_questions:
+                text = payload.get('message') or payload.get('text')
+                if isinstance(text, str) and real_user(text):
+                    self.async_questions.clear()
+        elif (self.async_questions and kind == 'response_item' and payload.get('type') == 'message'
+              and payload.get('role') == 'user' and real_user(content_text(payload.get('content')))):
+            self.async_questions.clear()
+
+    def recover_desktop_questions(self, start, end, discard_first=False):
+        """Replay only question events from a bounded source suffix."""
+        with self.path.open('rb') as stream:
+            stat = os.fstat(stream.fileno())
+            if (stat.st_dev, stat.st_ino) != self.identity or end > stat.st_size:
+                return False
+            stream.seek(start)
+            data = stream.read(end - start)
+            if data and not data.endswith(b'\n'):
+                return False
+        if discard_first:
+            data = data.partition(b'\n')[2]
+        for line in data.splitlines():
+            if not (b'"event_msg"' in line or b'"response_item"' in line):
+                continue
+            try:
+                record = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(record, dict):
+                self.observe_desktop_questions(record.get('type'), record.get('payload'))
+        return True
+
+    def read_record(self, item, position):
+        if not isinstance(item, dict):
+            return
+        kind = item.get("type")
+        payload = item.get("payload")
+        payload = payload if isinstance(payload, dict) else {}
+        if self.pending_final:
+            pending, offset, response_id = self.pending_final
+            if kind == "token_usage_record":
+                self.pending_final = pending, offset, payload.get("response_id")
+                return
+            if kind == "event_msg" and payload.get("type") == "token_count":
+                return
+            self.pending_final = None
+            compaction_id = payload.get("compaction_response_id")
+            if not (kind == "compacted" and response_id and response_id == compaction_id):
+                self.line_offset = offset
+                self.consume(pending)
+        # Desktop writes a context summary with the same role/phase as an
+        # answer. The following compaction record identifies it by response ID.
+        if (kind == "response_item" and payload.get("type") == "message"
+                and payload.get("role") == "assistant" and payload.get("phase") == "final_answer"
+                and isinstance(payload.get("internal_chat_message_metadata_passthrough"), dict)):
+            self.pending_final = item, position, None
+        else:
+            self.line_offset = position
+            self.consume(item)
 
     def read(self, stat, deadline=None):
         if (self.identity != (stat.st_dev, stat.st_ino) or stat.st_size < self.offset
@@ -394,6 +615,8 @@ class Session:
                 line = stream.readline(min(MAX_LINE + 1, end - begin))
                 position += len(line)
                 oversized = len(line) > MAX_LINE
+                oversized_compaction = (oversized and self.pending_final
+                                        and _COMPACTION_HEADER.match(line[:160]))
                 while not line.endswith(b"\n") and position < end:
                     oversized = True
                     line = stream.readline(min(MAX_LINE + 1, end - position))
@@ -407,11 +630,18 @@ class Session:
                     break
                 self.offset = position
                 if oversized:
+                    if oversized_compaction:
+                        # Replacement history can contain megabytes of base64.
+                        # The response ID is metadata near the end of the record.
+                        suffix = max(begin, position - 65536)
+                        stream.seek(suffix)
+                        matches = _COMPACTION_RESPONSE_ID.findall(stream.read(position - suffix))
+                        if matches and matches[-1].decode('ascii') == self.pending_final[2]:
+                            self.pending_final = None
                     self.skipped += 1
                     continue
                 try:
-                    self.line_offset = begin
-                    self.consume(json.loads(line))
+                    self.read_record(json.loads(line), begin)
                 except (ValueError, TypeError, RecursionError):
                     self.skipped += 1
         self.mtime = stat.st_mtime
@@ -420,8 +650,12 @@ class Session:
         """Publish a chunk without sharing mutable transcript entries with readers."""
         result = copy.copy(self)
         result.timeline = deque((dict(e) for e in self.timeline), maxlen=MAX_ENTRIES)
+        result.user_messages = [dict(e) for e in self.user_messages]
+        result.completions = [dict(e) for e in self.completions]
         result.active_turns = set(self.active_turns)
         result.duplicates = dict(self.duplicates)
+        result.collaborator_seen = dict(self.collaborator_seen)
+        result.async_questions = dict(self.async_questions)
         # Offsets are append-only; readers must bound them by entries_seen.
         return result
 
@@ -501,10 +735,14 @@ class Session:
         if not self.caught_up:
             status = "loading"
         title = ('Agent · ' + self.agent_name) if self.source == 'subagent' and self.agent_name else self.title
+        no_work_probe = (status == 'done' and self.entries_seen == 2 and self.tool_count == 0
+                         and [(entry['kind'], entry['text']) for entry in self.conversation_tail]
+                             == [('user', HEALTH_PROBE_PROMPT), ('assistant', 'OK')]
+                         and not any(entry.get('image_count') for entry in self.conversation_tail))
         probe = (self.title == HEALTH_PROBE_PROMPT and self.originator == 'codex_exec'
-                 and self.source == 'exec' and verified_probe_directory(self.cwd))
+                 and self.source == 'exec' and (no_work_probe or verified_probe_directory(self.cwd)))
         return {"id": self.id, "title": title or ("Đang đọc nội dung phiên…" if not self.caught_up else "Chưa có lời nhắn người dùng"),
-                "cwd": self.cwd, "project": self.cwd.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1],
+                "cwd": self.cwd, "project": workspace_label(self.cwd),
                 "originator": self.originator, "source": self.source,
                 "agent_name": self.agent_name, "parent_id": self.parent_id, "system_probe": probe,
                 "desktop": self.originator.casefold().startswith("codex desktop"), "model": self.model,
@@ -522,17 +760,15 @@ class SessionCache:
     """
     MAGIC = b"CCSESS01"
     # Bump when consume()/preview metadata semantics change, not just file layout.
-    VERSION = 2
+    VERSION = 4
     MAX_BYTES = 64 * 1024 * 1024
     FIELDS = ("id", "title", "cwd", "originator", "source", "agent_name", "parent_id", "conversation_tail", "model", "start",
-              "last_event", "last_assistant", "turn_start", "last_turn_final",
+              "last_event", "last_assistant", "turn_start", "has_final_message",
               "unkeyed_active", "completed", "tool_count", "history_version",
-              "entries_seen", "skipped")
+              "entries_seen", "skipped", "async_questions", "completion", "user_messages", "completions", "collaborator_seen")
 
     def __init__(self, root=None):
-        self.root = Path(root) if root is not None else (
-            Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local")))
-            / "CodexPoolMonitor" / "session-cache")
+        self.root = Path(root) if root is not None else DATA_FOLDER / 'session-cache'
 
     def path(self, source):
         key = hashlib.sha256(os.path.normcase(str(source.resolve())).encode("utf-8")).hexdigest()
@@ -559,7 +795,7 @@ class SessionCache:
                 return None
             data = json.loads(blob[44:44 + length])
             offset = data["offset"]
-            if (data["version"] not in {1, self.VERSION} or data["path"] != str(path.resolve())
+            if (data["version"] != self.VERSION or data["path"] != str(path.resolve())
                     or data["identity"] != [stat.st_dev, stat.st_ino]
                     or not isinstance(offset, int) or not 0 <= offset <= data["source_size"] <= stat.st_size
                     or stat.st_mtime_ns < data["mtime_ns"]
@@ -582,23 +818,60 @@ class SessionCache:
             session.offset = offset
             session.mtime = data["mtime"]
             session.entry_offsets = index
+            # Upgrade old shortened titles by reading a few indexed records only.
+            # Keep the existing history checkpoint; never rescan an entire chat.
+            if len(session.title) == 121 and session.title.endswith('…'):
+                try:
+                    early, _, _ = session.history(before=16, count=16)
+                    first_user = next((entry['text'] for entry in early.timeline
+                                       if entry['kind'] == 'user' and entry.get('text')), '')
+                    expanded = safe_text(' '.join(first_user.split()), 4096)
+                    if expanded.startswith(session.title[:-1]):
+                        session.title = expanded
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
             session.timeline = deque(data["timeline"], maxlen=MAX_ENTRIES)
-            if data['version'] == 1:
-                # Preserve the complete offset index/checkpoint. Legacy caches may
-                # carry inherited parent metadata; repair from the bounded first
-                # header instead of replaying gigabytes of source history.
-                session.id = path.stem[-36:]
-                with path.open('rb') as source:
-                    header = source.readline(MAX_LINE + 1)
-                if len(header) <= MAX_LINE:
-                    record = json.loads(header)
-                    if record.get('type') == 'session_meta':
-                        session.consume(record)
-                session.conversation_tail = tuple(dict(entry) for entry in session.timeline
-                                                  if entry['kind'] in {'user', 'assistant'})[-2:]
+            if data.get('incoming_messages_metadata') is not True and session.entries_seen:
+                # Existing offsets already index the authoritative output once.
+                # Re-project only the bounded tail; older incoming messages are
+                # recognized lazily when their original indexed lines are read.
+                recent, _, _ = session.history(count=MAX_ENTRIES)
+                incoming = {e['sequence']: e for e in recent.timeline if e['kind'] == 'collaborator'}
+                session.timeline = deque((dict(incoming.get(e['sequence'], e)) for e in session.timeline), maxlen=MAX_ENTRIES)
+                for entry in incoming.values():
+                    if entry.get('message_id'):
+                        session.collaborator_seen[entry['message_id']] = True
+                conversation = tuple(e for e in session.timeline if e['kind'] in {'user', 'assistant', 'collaborator'})
+                if conversation:
+                    session.conversation_tail = conversation[-2:]
+            if 'user_messages' not in state:
+                session.user_messages = [dict(e) for e in session.timeline if e['kind'] == 'user'][-80:]
+            if ('async_questions' not in state and session.originator.casefold().startswith('codex desktop')
+                    and not session.parent_id and session.source != 'subagent'):
+                # Older checkpoints have no question state. Recover recent prompts
+                # without invalidating the complete transcript index.
+                begin = max(0, offset - 512 * 1024)
+                session.recover_desktop_questions(begin, offset, discard_first=begin > 0)
             session.active_turns = set(data["active_turns"])
+            if session.completed:
+                # Old checkpoints accumulated unmatched historical turn IDs
+                # even after the latest native task_complete was recorded.
+                session.active_turns.clear()
+                session.unkeyed_active = False
             session.duplicates = {k: (bytes.fromhex(v[0]), v[1]) for k, v in data["duplicates"].items()}
             session.caught_up = offset == stat.st_size
+            session.cache_display_upgrade_pending = (data.get('question_reply_metadata') is not True
+                                                     or data.get('lazy_message_metadata') is not True)
+            if session.cache_display_upgrade_pending and session.entries_seen:
+                # Preserve the complete offset checkpoint. A 63-entry replay
+                # reads at most 64 indexed records including its predecessor.
+                recent, _, _ = session.history(count=63)
+                metadata = {entry['sequence']: {key: entry[key] for key in ('question_replies', 'text_more') if key in entry}
+                            for entry in recent.timeline if entry.get('question_replies') or entry.get('text_more')}
+                if metadata:
+                    for entry in (*session.timeline, *session.conversation_tail):
+                        if entry.get('sequence') in metadata:
+                            entry.update(metadata[entry['sequence']])
             session.cache_saved_offset = offset
             session.cache_saved_at = time.monotonic()
             session.cache_saved_caught_up = offset == data["source_size"]
@@ -608,15 +881,16 @@ class SessionCache:
             return None
 
     def save(self, session, stat):
-        if not session.offset:
+        if not session.offset or session.pending_final:
             return
         previous = getattr(session, "cache_saved_offset", 0)
         elapsed = time.monotonic() - getattr(session, "cache_saved_at", 0)
         checkpoint = (not previous or session.offset - previous >= 8 * 1024 * 1024
                       or elapsed >= 10
+                      or getattr(session, 'cache_display_upgrade_pending', False)
                       or (session.caught_up and not getattr(session, "cache_saved_caught_up", False))
                       or session.completed != getattr(session, "cache_saved_completed", None))
-        if session.offset == previous or not checkpoint:
+        if (session.offset == previous and not getattr(session, 'cache_display_upgrade_pending', False)) or not checkpoint:
             return
         temporary = None
         try:
@@ -635,7 +909,7 @@ class SessionCache:
                                 entry["cached_wait_seconds"] = numeric(entry.get("cached_wait_seconds"))
                     entry.update(text="", lazy=True)
                 timeline.append(entry)
-            data = {"version": self.VERSION, "path": str(session.path.resolve()),
+            data = {"version": self.VERSION, "question_reply_metadata": True, "lazy_message_metadata": True, "incoming_messages_metadata": True, "path": str(session.path.resolve()),
                     "identity": list(session.identity), "offset": session.offset,
                     "source_size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "mtime": session.mtime,
                     "fingerprint": self.fingerprint(session.path, session.offset),
@@ -659,6 +933,7 @@ class SessionCache:
             session.cache_saved_at = time.monotonic()
             session.cache_saved_caught_up = session.caught_up
             session.cache_saved_completed = session.completed
+            session.cache_display_upgrade_pending = False
         except (OSError, ValueError, TypeError, OverflowError):
             pass  # A cache failure must never prevent reading authoritative history.
         finally:
@@ -670,14 +945,14 @@ class SessionCache:
 
 
 class LogSnapshot:
-    """Open Cockpit's request log directly, read-only (no copies of the 400+ MB DB)."""
+    """Open the Cockpit Tools request log directly, read-only (no copies of the 400+ MB DB)."""
     def __init__(self, source=LOG_DB):
         self.source = source
 
     @contextmanager
     def connection(self):
         if not self.source.exists():
-            raise OSError("Không tìm thấy cơ sở dữ liệu Cockpit")
+            raise OSError("Không tìm thấy cơ sở dữ liệu Cockpit Tools")
         conn = sqlite3.connect(self.source.as_uri() + "?mode=ro", uri=True, timeout=2)
         try:
             conn.execute("PRAGMA query_only=ON")
@@ -691,7 +966,7 @@ ACCOUNTS_DB = Path.home() / ".cockpit_tools" / "codex_accounts.sqlite"
 ACCOUNTS_META = Path.home() / ".cockpit-smart-reset" / "accounts_meta.json"
 _EMAILS = {"at": 0, "map": {}, "by_email": {}, "rows": 0, "details": {}, "meta_at": 0}
 REMOVED_KEY = "removed"
-REMOVED_LABEL = "Đã gỡ khỏi Cockpit"
+REMOVED_LABEL = "Đã gỡ khỏi Cockpit Tools"
 
 
 def account_labels(rows, metadata=None):
@@ -793,9 +1068,16 @@ def pool_health(accounts, now):
             result["auth_unknown"] += 1
         elif auth_blocked:
             result["auth_errors"] += 1
-        if not valid(a, "hourly_percentage", "hourly"):
+        if a.get('hourly_window_present') is False:
+            # Explicitly absent is different from unreported metadata. Weekly
+            # allowance remains usable and is expressed in equivalent 5h units.
+            if not valid(a, 'weekly_percentage', 'weekly'):
+                continue
+            value = a['weekly_percentage'] * 7
+        elif valid(a, 'hourly_percentage', 'hourly'):
+            value = a['hourly_percentage']
+        else:
             continue
-        value = a["hourly_percentage"]
         raw_hourly.append(value)
         if auth_blocked:
             result["hourly_blocked_auth"] += int(value > 0)
@@ -876,10 +1158,129 @@ def counters(rows):
             "errors": sum(r["error"] for r in rows)}
 
 
+def resolved_session_path(path):
+    """Compare Windows local paths independently of Codex's extended-path prefix."""
+    resolved = path.resolve()
+    value = str(resolved)
+    if re.match(r'^\\\\\?\\[A-Za-z]:\\', value):
+        return Path(value[4:])
+    return resolved
+
+
+@lru_cache(maxsize=8)
+def desktop_catalog(root, ids, refresh_bucket):
+    """Read sidebar metadata for known rollout IDs, without scanning the state DB."""
+    if not ids:
+        return {}
+    for database in sorted(root.glob('state_[0-9]*.sqlite'), reverse=True)[:3]:
+        try:
+            uri = database.resolve().as_uri() + '?mode=ro'
+            with closing(sqlite3.connect(uri, uri=True, timeout=.08)) as connection:
+                columns = {row[1] for row in connection.execute('PRAGMA table_info(threads)')}
+                if 'id' not in columns:
+                    continue
+                fields = ['id']
+                for field, fallback in (('name', "''"), ('title', "''"), ('archived', '0'),
+                                        ('thread_source', "''"), ('attached_thread_parent_id', "''")):
+                    fields.append(field if field in columns else fallback)
+                sql_fields = ', '.join(fields)
+                catalog = {}
+                for start in range(0, len(ids), 250):
+                    batch = ids[start:start + 250]
+                    placeholders = ','.join('?' for _ in batch)
+                    query = f'SELECT {sql_fields} FROM threads WHERE id IN ({placeholders})'
+                    for thread_id, name, title, archived, kind, parent in connection.execute(query, batch):
+                        catalog[thread_id] = {
+                            'name': safe_text(name or title, 400),
+                            'archived': bool(archived),
+                            'main': not parent and kind in (None, '', 'user'),
+                        }
+                return catalog
+        except (OSError, sqlite3.Error, ValueError):
+            continue
+    return {}
+
+
+@lru_cache(maxsize=4)
+def active_desktop_rollouts(root, since, refresh_bucket):
+    """Find recent Desktop activity even when the rollout lives in an older folder."""
+    for database in sorted(root.parent.glob('state_[0-9]*.sqlite'), reverse=True)[:3]:
+        try:
+            with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro',
+                                         uri=True, timeout=.08)) as connection:
+                rows = connection.execute("""
+                    SELECT id, rollout_path FROM threads
+                    WHERE updated_at >= ? AND archived = 0
+                      AND originator LIKE 'Codex Desktop%'
+                      AND COALESCE(attached_thread_parent_id, '') = ''
+                      AND COALESCE(thread_source, '') IN ('', 'user')
+                    ORDER BY updated_at DESC
+                """, (since,)).fetchall()
+            result = []
+            allowed = resolved_session_path(root)
+            for identifier, raw_path in rows:
+                if not isinstance(identifier, str) or not ID_PATTERN.fullmatch(identifier) or not raw_path:
+                    continue
+                path = Path(raw_path)
+                if path.suffix == '.jsonl' and path.stem[-36:] == identifier and not path.is_symlink():
+                    try:
+                        path = resolved_session_path(path)
+                    except (OSError, RuntimeError, ValueError):
+                        continue
+                    if path.is_relative_to(allowed):
+                        result.append(path)
+            return tuple(result)
+        except (OSError, sqlite3.Error, ValueError):
+            continue
+    return ()
+
+
+def is_desktop_session(session):
+    return session.originator.casefold().startswith('codex desktop')
+
+
+def is_subagent_session(session):
+    return session.source == 'subagent' or bool(session.parent_id)
+
+
+@lru_cache(maxsize=128)
+def cold_desktop_questions(path, fingerprint):
+    """Read recent question events without indexing the transcript first."""
+    try:
+        with path.open('rb') as stream:
+            stat = os.fstat(stream.fileno())
+            if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns) != fingerprint:
+                return ()
+            line = stream.readline(MAX_LINE + 1)
+        if len(line) > MAX_LINE or not line.endswith(b'\n'):
+            return ()
+        header = json.loads(line)
+        if not isinstance(header, dict) or header.get('type') != 'session_meta':
+            return ()
+        session = Session(path, stat)
+        session.consume(header)
+        if not is_desktop_session(session) or is_subagent_session(session):
+            return ()
+        start = max(len(line), stat.st_size - 1024 * 1024)
+        if session.recover_desktop_questions(start, stat.st_size, discard_first=start > len(line)):
+            return tuple(session.async_questions.values())
+    except (OSError, ValueError, RecursionError):
+        pass
+    return ()
+
+
+def use_desktop_name(item, metadata):
+    if metadata.get('name'):
+        item['title'] = metadata['name']
+    return item
+
+
 class Monitor:
     def __init__(self):
         self.lock = threading.Lock()
         self.files = {}
+        self.selected_agent_paths = OrderedDict()
+        self.selected_agent_lock = threading.Lock()
         self.session_cache = SessionCache()
         self.snapshot = LogSnapshot()
         self.requests = []
@@ -902,7 +1303,63 @@ class Monitor:
         self.worker = None
         self.header_stats = {key: counters([]) for key in ("1h", "24h")}
         self.metrics_ready = False
-        self.quota_usage = QuotaUsage(Path(os.environ.get("LOCALAPPDATA", str(ROOT))) / "CodexPoolMonitor" / "quota_history.sqlite")
+        self.quota_usage = QuotaUsage(DATA_FOLDER / 'quota_history.sqlite')
+
+    def ensure_selected_session(self, thread_id):
+        """Load only an explicitly selected native agent, bounded and read-only."""
+        if not isinstance(thread_id, str) or not ID_PATTERN.fullmatch(thread_id):
+            return False
+        with self.lock:
+            existing = next((value for value in self.files.values() if value.id == thread_id), None)
+        metadata = AGENT_THREADS.metadata(thread_id)
+        if not metadata or not metadata.get('is_agent'):
+            return existing is not None
+        value = metadata.get('rollout_path')
+        if not isinstance(value, str) or not value:
+            return existing is not None
+        path = Path(value)
+        try:
+            allowed = (resolved_session_path(SESSION_ROOT), resolved_session_path(SESSION_ROOT.parent / 'archived_sessions'))
+            if (path.is_symlink() or path.suffix != '.jsonl' or path.stem[-36:] != thread_id
+                    or not any(resolved_session_path(path).is_relative_to(root) for root in allowed)):
+                return False
+            stat = path.stat()
+            with path.open('rb') as stream:
+                first = stream.readline(MAX_LINE + 1)
+            if len(first) > MAX_LINE or not first.endswith(b'\n'):
+                return False
+            header = json.loads(first)
+            if (header.get('type') != 'session_meta' or not isinstance(header.get('payload'), dict)
+                    or header['payload'].get('id') != thread_id):
+                return False
+        except (OSError, ValueError, TypeError, AttributeError):
+            return False
+        # Serialize only selected-agent disk projection, never the global request
+        # lock. Background parsing is still free to catch this retained path up.
+        guard = getattr(self, 'selected_agent_lock', None)
+        if guard is None:
+            self.selected_agent_lock = guard = threading.Lock()
+        with guard:
+            with self.lock:
+                cached = self.files.get(path)
+            deadline = time.perf_counter() + .1
+            session = cached.snapshot() if cached else self.session_cache.load(path, stat) or Session(path, stat)
+            if not session.caught_up or session.offset != stat.st_size or session.mtime != stat.st_mtime:
+                session.read(stat, deadline)
+            published = session.snapshot()
+            with self.lock:
+                current = self.files.get(path)
+                if not current or current.identity != published.identity or current.offset <= published.offset:
+                    self.files[path] = published
+                retained = getattr(self, 'selected_agent_paths', OrderedDict())
+                now = time.time()
+                retained = OrderedDict((key, expires) for key, expires in retained.items() if expires > now)
+                retained.pop(path, None)
+                retained[path] = now + 300
+                while len(retained) > 8:
+                    retained.popitem(last=False)
+                self.selected_agent_paths = retained
+            return True
 
     def start(self):
         with self.lock:
@@ -988,7 +1445,7 @@ class Monitor:
                     self.speed_stats, self.speed_as_of = speeds, now
                     self.log_warning = ""
         except (sqlite3.Error, OSError) as exc:
-            self.log_warning = "Chưa cập nhật được Cockpit: " + safe_text(str(exc), 200)
+            self.log_warning = "Chưa cập nhật được Cockdex: " + safe_text(str(exc), 200)
         self.log_updated = now
 
     def refresh(self, window, full=False, focus=None):
@@ -1003,7 +1460,10 @@ class Monitor:
         self.warnings = []
         begin = datetime.fromtimestamp(cutoff(window, now)).date()
         end = datetime.fromtimestamp(now).date()
-        paths = set()
+        paths = set(active_desktop_rollouts(SESSION_ROOT, int(cutoff(window, now)), int(now // 5)))
+        with self.lock:
+            self.selected_agent_paths = OrderedDict((path, expires) for path, expires in getattr(self, 'selected_agent_paths', {}).items() if expires > now)
+            paths.update(self.selected_agent_paths)
         candidates = []
         day = begin
         while day <= end:
@@ -1014,21 +1474,28 @@ class Monitor:
                     if path.is_symlink() or not ID_PATTERN.fullmatch(path.stem[-36:]):
                         continue
                     paths.add(path)
-                    try:
-                        stat = path.stat()
-                        with self.lock:
-                            session = self.files.get(path)
-                        if session is None:
-                            # Disk reads and JSON decoding never hold the request lock.
-                            session = self.session_cache.load(path, stat) or Session(path, stat)
-                            with self.lock:
-                                self.files[path] = session
-                        candidates.append((session, stat))
-                    except OSError:
-                        self.warnings.append("Không đọc được phiên " + path.stem[-36:])
             except OSError:
                 self.warnings.append("Không đọc được thư mục " + day.isoformat())
             day += timedelta(days=1)
+        for path in paths:
+            try:
+                stat = path.stat()
+                with self.lock:
+                    session = self.files.get(path)
+                if session is None:
+                    # Disk reads and JSON decoding never hold the request lock.
+                    session = self.session_cache.load(path, stat) or Session(path, stat)
+                    with self.lock:
+                        self.files[path] = session
+                candidates.append((session, stat))
+            except FileNotFoundError:
+                # Desktop archive moves the rollout after discovery/SQL lookup.
+                # A vanished path is ordinary lifecycle, not a failed file read.
+                with self.lock:
+                    self.files.pop(path, None)
+                continue
+            except OSError:
+                self.warnings.append("Không đọc được phiên " + path.stem[-36:])
         # Bound the file cache to the selected date folders.
         with self.lock:
             self.files = {p: s for p, s in self.files.items() if p in paths}
@@ -1053,11 +1520,16 @@ class Monitor:
                 status = published.summary(time.time(), self.lock_ids)['status']
                 if old_offset != session.offset or not published.feed_cache or published.feed_status != status:
                     published.feed_cache = None
-                    published.feed_cache = {1: self.feed(published, 1)}
+                    published.feed_cache = {3: self.feed(published, 3)}
                     published.preview_cache = self.conversation_preview(published)
                     published.feed_status = status
                 with self.lock:
-                    self.files[session.path] = published
+                    current = self.files.get(session.path)
+                    if not current or current.identity != published.identity or current.offset <= published.offset:
+                        self.files[session.path] = published
+            except FileNotFoundError:
+                with self.lock:
+                    self.files.pop(cached.path, None)
             except OSError:
                 self.warnings.append('Không đọc được phiên ' + cached.id)
         # Publish restored conversations before the first Cockpit SQL projection.
@@ -1178,9 +1650,9 @@ class Monitor:
         return call
 
     @staticmethod
-    def history_entry(entry):
+    def history_entry(entry, history_version=None):
         if entry['kind'] not in {'tool_call', 'tool_output'}:
-            return entry
+            return {**entry, 'history_version': history_version} if entry.get('text_more') else entry
         # Keep sequence, pairing and tool state; never truncate the stored source.
         # full_call re-reads the original indexed lines when the user expands it.
         return {**{key: value for key, value in entry.items() if key != 'text'}, 'lazy': True}
@@ -1237,7 +1709,7 @@ class Monitor:
                           "target": "", "action": "result", "text": "", "icon": "↳"}
                 activity.append(self._call_view(orphan, entry, full=full, compact=compact))
                 continue
-            if kind in {"user", "assistant"} and previous_ts is not None and ts - previous_ts > 300:
+            if kind in {"user", "assistant", "collaborator"} and previous_ts is not None and ts - previous_ts > 300:
                 flush()
                 units.append({"kind": "turn_boundary", "timestamp": ts, "sequence": entry["sequence"]})
             previous_ts = ts
@@ -1248,10 +1720,20 @@ class Monitor:
                 activity.append(self._call_view(entry, output, running, session.turn_start, full, compact))
                 continue
             unit = {key: entry[key] for key in ("kind", "text", "timestamp", "sequence")}
+            if kind == 'collaborator':
+                unit.update({key: entry[key] for key in ('source_thread_id', 'message_id') if key in entry})
+            if entry.get('text_more'):
+                unit.update(text_more=True, history_version=session.history_version)
+            if entry.get('image_count'):
+                unit['image_count'] = entry['image_count']
+            if entry.get('question_replies'):
+                unit['question_replies'] = entry['question_replies']
             if kind == "reasoning":
                 # Summary records are emitted at completion; the previous item bounds elapsed thought.
                 if neighbour_ts is not None and ts >= neighbour_ts:
                     unit["duration"] = ts - neighbour_ts
+                # Keep the whole work burst together. Thought text renders inline
+                # inside this group rather than introducing another nested fold.
                 activity.append(unit)
                 continue
             flush()
@@ -1282,10 +1764,12 @@ class Monitor:
         units = self.rendered_units(session, limit, include_live=live, compact=True)
         for unit in units:
             if "text" in unit:
+                if unit['kind'] in {'user', 'assistant', 'collaborator'} and len(unit['text']) > (1800 if live else 240):
+                    unit.update(text_more=True, history_version=session.history_version)
                 unit["text"] = safe_text(unit["text"], 1800 if live else 240)
             if unit["kind"] != "group":
                 continue
-            # State contains only a tiny newest unit. Expanding it loads the group from /api/session.
+            # State carries a bounded recent summary. Expanding a group loads details on demand.
             if not live or unit["count"] > 1:
                 if unit["count"] == 1 and not unit.get("thought_count"):
                     call = unit["calls"][0]
@@ -1315,10 +1799,16 @@ class Monitor:
             return []
         result = []
         for entry in reversed(session.conversation_tail or session.timeline):
-            if entry['kind'] not in {'user', 'assistant'}:
+            if entry['kind'] not in {'user', 'assistant', 'collaborator'}:
                 continue
             result.append({key: safe_text(entry[key], 640) if key == 'text' else entry[key]
                            for key in ('kind', 'text', 'timestamp', 'sequence')})
+            if entry.get('text_more') or len(entry.get('text', '')) > 640:
+                result[-1].update(text_more=True, history_version=session.history_version)
+            if entry.get('image_count'):
+                result[-1]['image_count'] = entry['image_count']
+            if entry.get('question_replies'):
+                result[-1]['question_replies'] = entry['question_replies']
             if len(result) == 2:
                 break
         return list(reversed(result))
@@ -1327,6 +1817,7 @@ class Monitor:
         return self.state(window, "", False, wall_view=True, show_all=show_all, ids=ids)
 
     def history_page(self, session_id, before=None):
+        self.ensure_selected_session(session_id)
         with self.lock:
             session = next((s for s in self.files.values() if s.id == session_id), None)
         if session is None:
@@ -1338,12 +1829,84 @@ class Monitor:
                 (stat.st_size == session.offset and stat.st_mtime != session.mtime)):
             return {"reset": True, "entries": [], "before": 0, "end": 0}
         replay, start, end = session.history(before)
-        return {"entries": [self.history_entry(e) for e in replay.timeline if e["sequence"] > start],
+        return {"entries": [self.history_entry(e, session.history_version) for e in replay.timeline if e["sequence"] > start],
                 "before": start, "end": end, "has_older": start > 0,
                 "entries_seen": session.entries_seen, "tool_count": session.tool_count,
                 "history_version": session.history_version}
 
+    def chat_message(self, session_id, entry_number, history_version):
+        """Expand only one indexed visible message; never expose analysis or tool records."""
+        self.ensure_selected_session(session_id)
+        with self.lock:
+            session = next((s for s in self.files.values() if s.id == session_id), None)
+        if not session:
+            return None
+        if history_version != session.history_version:
+            raise ControlError('Lịch sử phiên đã thay đổi. Mở lại tin nhắn để tải đầy đủ.', 409)
+        if not 1 <= entry_number <= min(session.entries_seen, len(session.entry_offsets)):
+            return None
+        with session.path.open('rb') as stream:
+            stat = os.fstat(stream.fileno())
+            if ((stat.st_dev, stat.st_ino) != session.identity or stat.st_size < session.offset
+                    or (stat.st_size == session.offset and stat.st_mtime != session.mtime)):
+                raise ControlError('Nguồn lịch sử đã thay đổi. Mở lại phiên để tải đầy đủ.', 409)
+            position = session.entry_offsets[entry_number - 1]
+            stream.seek(position)
+            line = stream.readline(MAX_LINE + 1)
+        if len(line) > MAX_LINE or not line.endswith(b'\n'):
+            return None
+        source = json.loads(line)
+        if (not isinstance(source, dict) or not isinstance(source.get('payload'), dict)
+                or source['payload'].get('channel') == 'analysis'):
+            return None
+        parser = Session(session.path, stat, text_limit=MAX_LINE)
+        parser.consume(source)
+        # A single abort/task-complete source record may emit several entries.
+        ordinal = 0
+        prior = entry_number - 2
+        while prior >= 0 and session.entry_offsets[prior] == position:
+            ordinal += 1
+            prior -= 1
+        entries = list(parser.timeline)
+        if ordinal >= len(entries) or entries[ordinal]['kind'] not in {'user', 'assistant', 'collaborator'}:
+            return None
+        entry = entries[ordinal]
+        message = {key: entry[key] for key in ('kind', 'text', 'image_count', 'question_replies') if key in entry}
+        message.update(sequence=entry_number, history_version=session.history_version)
+        return {'message': message}
+
+    def chat_image(self, session_id, entry_number, image_number):
+        self.ensure_selected_session(session_id)
+        with self.lock:
+            session = next((s for s in self.files.values() if s.id == session_id), None)
+        if (not session or not 1 <= entry_number <= session.entries_seen
+                or entry_number > len(session.entry_offsets)):
+            return None
+        with session.path.open('rb') as stream:
+            stat = os.fstat(stream.fileno())
+            if (stat.st_dev, stat.st_ino) != session.identity or stat.st_size < session.offset:
+                return None
+            stream.seek(session.entry_offsets[entry_number - 1])
+            line = stream.readline(MAX_LINE + 1)
+        if len(line) > MAX_LINE or not line.endswith(b'\n'):
+            return None
+        source = json.loads(line)
+        if not isinstance(source, dict):
+            return None
+        payload = source.get('payload')
+        if (source.get('type') != 'response_item' or not isinstance(payload, dict)
+                or payload.get('type') != 'message' or payload.get('role') != 'user'
+                or payload.get('channel') == 'analysis'):
+            return None
+        images = message_images(payload.get('content'))
+        if not 0 <= image_number < len(images):
+            return None
+        mime, encoded = images[image_number]
+        data = base64.b64decode(encoded, validate=True)
+        return (mime, data) if valid_image_signature(mime, data) else None
+
     def full_call(self, session_id, call_id):
+        self.ensure_selected_session(session_id)
         with self.lock:
             session = next((s for s in self.files.values() if s.id == session_id), None)
         if session is None:
@@ -1354,7 +1917,7 @@ class Monitor:
         while before > 0:
             replay, start, end = session.history(before)
             for entry in reversed(replay.timeline):
-                if entry["kind"] == "tool_output" and entry.get("call_id") == call_id:
+                if entry["kind"] == "tool_output" and (entry.get("call_id") or str(entry["sequence"])) == call_id:
                     output = entry
                 if entry["kind"] != "tool_call" or (entry.get("call_id") or str(entry["sequence"])) != call_id:
                     continue
@@ -1363,7 +1926,46 @@ class Monitor:
                 return {"call": self._call_view(entry, output, session.summary(time.time(), self.lock_ids)["status"] == "running",
                                                 session.turn_start, full=True)}
             before = start
+        if output:
+            orphan = {**output, 'kind': 'tool_call', 'done': True, 'preview': 'Kết quả công cụ',
+                      'target': '', 'action': 'result', 'text': '', 'icon': '↳'}
+            return {'call': self._call_view(orphan, output, full=True)}
         return None
+
+    def desktop_questions(self, thread_id=None, verify=False):
+        self.start()
+        with self.lock:
+            sessions = [s for s in self.files.values() if thread_id is None or s.id == thread_id]
+        result = []
+        for session in sessions:
+            if not session.caught_up:
+                if session.originator and (not is_desktop_session(session) or is_subagent_session(session)):
+                    continue
+                try:
+                    stat = session.path.stat()
+                    fingerprint = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+                    result.extend(cold_desktop_questions(session.path, fingerprint))
+                except OSError:
+                    pass
+                continue
+            if not session.async_questions or not is_desktop_session(session) or is_subagent_session(session):
+                continue
+            if verify:
+                try:
+                    stat = session.path.stat()
+                    if ((stat.st_dev, stat.st_ino) != session.identity or not 0 <= stat.st_size - session.offset <= 512 * 1024
+                            or stat.st_size == session.offset and stat.st_mtime != session.mtime):
+                        continue
+                    if stat.st_size > session.offset:
+                        current = copy.copy(session)
+                        current.async_questions = dict(session.async_questions)
+                        if not current.recover_desktop_questions(session.offset, stat.st_size):
+                            continue
+                        session = current
+                except OSError:
+                    continue
+            result.extend(session.async_questions.values())
+        return result
 
     def state(self, window, query, running, full=False, wall_view=False, show_all=False, ids=None,
               feeds_full=False, feed_ids=None, source="all", feeds_none=False):
@@ -1375,33 +1977,24 @@ class Monitor:
             now = time.time()
             groups = self.groups(window, now)
             items = []
-            known = set()
+            desktop_ids = tuple(sorted({s.id for s in self.files.values()
+                                        if is_desktop_session(s) and not is_subagent_session(s)})) if source != 'cli' else ()
+            desktop = desktop_catalog(SESSION_ROOT.parent, desktop_ids, int(now // 3))
             for session in self.files.values():
-                known.add(session.id)
-                if source == "cli" and session.originator.casefold().startswith("codex desktop"):
+                is_desktop = is_desktop_session(session)
+                if (source == "cli" and is_desktop) or (source == "desktop" and not is_desktop):
+                    continue
+                metadata = desktop.get(session.id, {})
+                if metadata.get('archived'):
+                    continue
+                if source == 'desktop' and (is_subagent_session(session) or not metadata.get('main', True)):
                     continue
                 item = self.describe(session, groups.get(session.id, []), now, live=not feeds_none)
-                if item["last_activity"] >= cutoff(window, now):
-                    items.append(item)
-            for thread, rows in groups.items():
-                if thread in known:
-                    continue
-                items.append({"id": thread or "unknown", "title": ('Log API · ' + thread[:8]) if thread else 'Log API không có mã hội thoại',
-                              "request_only": True,
-                              "cwd": "", "project": "", "originator": "Cockpit", "model": rows[0]["model"],
-                              "status": "unknown", "start": rows[-1]["timestamp"],
-                              "last_activity": rows[0]["timestamp"], "last_assistant": "",
-                              "accounts": sorted({r["account"] for r in rows}), "local": False,
-                              "account_keys": sorted({r["account_key"] for r in rows}),
-                              "current_account": rows[0]["account"], "current_account_key": rows[0]["account_key"],
-                              "pending_call": None, "pending_calls": [], "drafting_since": None,
-                              **counters(rows)})
+                if metadata and not metadata['main']:
+                    item['auxiliary'] = True
+                if not item['system_probe'] and item["last_activity"] >= cutoff(window, now):
+                    items.append(use_desktop_name(item, metadata))
             count_running = sum(i["status"] == "running" for i in items)
-            title_map = {label: _EMAILS["details"].get(key, {}).get("title", label) for key, label in _EMAILS["map"].items()}
-            for item in items:
-                if not item["local"]:
-                    item["current_speed_tps"] = self.speed_stats.get(item["current_account_key"], {}).get("speed_tps")
-                    item["account_titles"] = {label: title_map.get(label, label) for label in item["accounts"]}
             if running:
                 items = [i for i in items if i["status"] == "running"]
             if query:
@@ -1443,9 +2036,13 @@ class Monitor:
             for item in result["sessions"]:
                 # The full assistant message belongs to the detail endpoint.
                 item.pop("last_assistant", None)
-                count = 6 if wall_view or feeds_full and item["id"] in (feed_ids or set()) else 1
-                item["timeline"] = [] if feeds_none else self.feed(sessions.get(item["id"]), count, live=wall_view)
+                count = 6 if wall_view or feeds_full and item["id"] in (feed_ids or set()) else 3
                 session = sessions.get(item['id'])
+                if not feeds_none and session and session.feed_status != item["status"]:
+                    session.feed_cache = None
+                    session.feed_cache = {3: self.feed(session, 3)}
+                    session.feed_status = item["status"]
+                item["timeline"] = [] if feeds_none else self.feed(session, count, live=wall_view)
                 if not feeds_none:
                     if session and session.preview_cache is None:
                         session.preview_cache = self.conversation_preview(session)
@@ -1455,6 +2052,7 @@ class Monitor:
 
     def detail(self, session_id, window, offset=0, limit=100, requests_only=False, full_call=None, recent=MAX_ENTRIES, entries_only=False):
         self.start()
+        self.ensure_selected_session(session_id)
         if full_call is not None:
             return self.full_call(session_id, full_call)
         with self.lock:
@@ -1484,19 +2082,39 @@ class Monitor:
             # The client reconstructs groups from the exact raw tail already;
             # sending both copies doubles text and every collapsed call record.
             units = [unit for unit in units if unit['kind'] == 'live']
-        return {"session": self.describe(session, rows, now),
+        item = self.describe(session, rows, now)
+        if is_subagent_session(session):
+            agent = AGENT_THREADS.metadata(session.id)
+            if agent and agent.get('is_agent'):
+                item.update(agent_path=agent['agent_path'], agent_role=agent['role'], parent_id=agent['parent_id'], agent_name=agent['name'])
+        if is_desktop_session(session) and not is_subagent_session(session):
+            names = desktop_catalog(SESSION_ROOT.parent, (session.id,), int(now // 3))
+            use_desktop_name(item, names.get(session.id, {}))
+        return {"session": item,
                 "timeline": units, "raw_count": len(tail),
-                "history_entries": [self.history_entry(e) for e in tail], "history_before": session.entries_seen - len(tail),
+                # Delivery reconciliation must not lose a user echo when many
+                # tool records push it beyond the small visible recent page.
+                "user_messages": [{k: e[k] for k in ('kind', 'sequence', 'image_count', 'text_digest', 'request_digest', 'attachment_names') if k in e}
+                                  if e.get('text_digest') else self.history_entry(e, session.history_version) for e in session.user_messages],
+                "history_entries": [self.history_entry(e, session.history_version) for e in tail], "history_before": session.entries_seen - len(tail),
                 "history_version": session.history_version, "tool_count": session.tool_count,
                 "parsed_bytes": session.offset,
                 "entries_seen": session.entries_seen, "skipped_lines": session.skipped, **page}
 
 
 MONITOR = Monitor()
-CONTROL_FOLDER = Path(os.environ.get('LOCALAPPDATA', str(ROOT))) / 'CodexPoolMonitor'
+CONTROL_FOLDER = DATA_FOLDER
 UPDATES = UpdateChecker(CONTROL_FOLDER)
-CONTROL_AUTH = ControlAuth(CONTROL_FOLDER)
-NOTIFIER = WindowsNotifier(ROOT)
+ANDROID_UPDATES = AndroidUpdates(ROOT)
+AGENT_THREADS = AgentThreads(SESSION_ROOT.parent)
+# The installed application uses a user-profile path shared with packaged and
+# unpackaged launches. Isolated test profiles retain their own auth storage.
+_stable_auth = (getattr(sys, 'frozen', False)
+                and CONTROL_FOLDER.parent == Path.home() / 'AppData' / 'Local')
+CONTROL_AUTH = ControlAuth(CONTROL_FOLDER, session_file=(Path.home() / '.cockdex' / 'control-auth-sessions.json') if _stable_auth else None)
+PUSH = PushAlerts(CONTROL_FOLDER, CONTROL_AUTH.push_tokens, lambda: get_connection_identity()['server_id'])
+NOTIFICATION_PREFERENCES = NotificationPreferences(CONTROL_FOLDER)
+NOTIFIER = WindowsNotifier(ROOT, push=PUSH, preferences=NOTIFICATION_PREFERENCES.snapshot)
 CONTROL = Controller(CONTROL_FOLDER, ROOT, notifier=NOTIFIER)
 
 
@@ -1542,6 +2160,20 @@ def pet_activity():
 PET = PetManager(ROOT, CONTROL_FOLDER, pet_activity)
 
 
+def hidden_control_probes(threads, pending_ids):
+    candidates = {row['id']: row for row in threads
+                  if row.get('title') == HEALTH_PROBE_PROMPT and row.get('status') in {'idle', 'done', 'stopped', 'disconnected'}
+                  and row['id'] not in pending_ids}
+    hidden = {thread_id for thread_id, row in candidates.items() if verified_probe_directory(row.get('cwd') or '')}
+    unchecked = candidates.keys() - hidden
+    if unchecked:
+        with MONITOR.lock:
+            sessions = [session for session in MONITOR.files.values() if session.id in unchecked]
+        now = time.time()
+        hidden.update(session.id for session in sessions if session.summary(now, set())['system_probe'])
+    return sorted(hidden)
+
+
 def known_pet_thread(thread_id):
     with CONTROL.lock:
         if thread_id in CONTROL.threads:
@@ -1556,7 +2188,7 @@ def open_pet_thread(thread_id):
     from urllib.parse import urlencode
     with CONTROL.lock:
         controlled = thread_id in CONTROL.threads
-    uri = 'codexpoolmonitor://request?' + urlencode({'thread': thread_id, 'view': 'control' if controlled else 'session'})
+    uri = 'cockdex://request?' + urlencode({'thread': thread_id, 'view': 'control' if controlled else 'session'})
     runner = Path(sys.executable)
     if not getattr(sys, 'frozen', False) and runner.name.lower() == 'python.exe':
         runner = runner.with_name('pythonw.exe')
@@ -1683,11 +2315,11 @@ def _resume_rollout_metadata(thread_id, require_source=False):
                 paths.extend(folder.glob('rollout-*' + thread_id + '.jsonl'))
     except (ValueError, OSError, OverflowError):
         pass
-    allowed = [SESSION_ROOT.resolve(), (SESSION_ROOT.parent / 'archived_sessions').resolve()]
+    allowed = [resolved_session_path(SESSION_ROOT), resolved_session_path(SESSION_ROOT.parent / 'archived_sessions')]
     for path in paths[:12]:
         try:
             if (path.is_symlink() or path.suffix != '.jsonl' or path.stem[-36:] != thread_id
-                    or not any(path.resolve().is_relative_to(root) for root in allowed)):
+                    or not any(resolved_session_path(path).is_relative_to(root) for root in allowed)):
                 continue
             with path.open('rb') as source:
                 line = source.readline(MAX_LINE + 1)
@@ -1700,9 +2332,27 @@ def _resume_rollout_metadata(thread_id, require_source=False):
             originator = metadata.get('originator', '')
             if not isinstance(originator, str) or not originator:
                 continue
-            return {'desktop': originator.casefold().startswith('codex desktop'),
-                    'cwd': safe_text(metadata.get('cwd') or indexed.get('cwd'), 32000),
-                    'title': safe_text(indexed.get('title') or 'Phiên CLI ' + thread_id[:8], 200)}
+            result = {'desktop': originator.casefold().startswith('codex desktop'),
+                      'cwd': safe_text(metadata.get('cwd') or indexed.get('cwd'), 32000),
+                      'title': safe_text(indexed.get('title') or 'Phiên CLI ' + thread_id[:8], 200)}
+            if require_source:
+                source = metadata.get('source')
+                subagent = source.get('subagent') if isinstance(source, dict) else None
+                spawn = subagent.get('thread_spawn') if isinstance(subagent, dict) else None
+                spawn = spawn if isinstance(spawn, dict) else {}
+                parent_values = (spawn.get('parent_thread_id'), metadata.get('forked_from_id'),
+                                 metadata.get('attached_thread_parent_id'))
+                parents = {value for value in parent_values
+                           if isinstance(value, str) and ID_PATTERN.fullmatch(value)}
+                # These internal fields come only from the exact owner's header,
+                # never inherited session_meta or moving monitor summaries.
+                result['_verified_parent_id'] = next(iter(parents)) if len(parents) == 1 else None
+                result['_verified_is_agent'] = bool(subagent is not None or source == 'subagent'
+                                                    or metadata.get('thread_source') == 'subagent' or parents)
+                result['_verified_parent_conflict'] = len(parents) > 1 or any(
+                    value is not None and (not isinstance(value, str) or not ID_PATTERN.fullmatch(value))
+                    for value in parent_values)
+            return result
         except (OSError, ValueError, TypeError, AttributeError):
             pass
     return None
@@ -1714,7 +2364,7 @@ def control_resume_candidate(thread_id, owned=False):
     if owned:
         with CONTROL.lock:
             if thread_id not in CONTROL.threads:
-                return {'eligible': False, 'code': 'not_owned', 'reason': 'Cockpit không sở hữu phiên này.'}
+                return {'eligible': False, 'code': 'not_owned', 'reason': 'Cockdex không sở hữu phiên này.'}
     item = _resume_rollout_metadata(thread_id, require_source=owned)
     if not item:
         return {'eligible': False, 'code': 'missing_rollout',
@@ -1725,7 +2375,7 @@ def control_resume_candidate(thread_id, owned=False):
     writer = _resume_writer_state(LOCK_ROOT / (thread_id + '.lock'))
     if writer == 'active':
         return {'eligible': False, 'code': 'active_writer',
-                'reason': 'Phiên CLI còn mở hoặc đang chạy. Đóng phiên ở ứng dụng cũ trước khi tiếp tục tại Cockpit.'}
+                'reason': 'Phiên CLI còn mở hoặc đang chạy. Đóng phiên ở ứng dụng cũ trước khi tiếp tục tại Cockdex.'}
     if writer != 'idle':
         return {'eligible': False, 'code': 'writer_state_unknown',
                 'reason': 'Chưa xác minh được quyền ghi phiên CLI. Thử lại sau; phiên vẫn chỉ xem để tránh chạy đồng thời.'}
@@ -1734,8 +2384,77 @@ def control_resume_candidate(thread_id, owned=False):
 
 CONTROL.resume_guard = control_resume_candidate
 CONTROL.idle_resume_guard = lambda thread_id: control_resume_candidate(thread_id, owned=True)
+
+
+def _agent_orchestrator_metadata(thread_id, agent):
+    """Resolve the nearest non-agent Desktop owner from two authoritative sources."""
+    current_id, current, seen = thread_id, agent, {thread_id}
+    for _ in range(8):
+        rollout = _resume_rollout_metadata(current_id, require_source=True)
+        parent_id = current.get('parent_id')
+        if (current.get('id') != current_id or not rollout or rollout.get('_verified_parent_conflict')
+                or not rollout.get('_verified_is_agent')
+                or rollout.get('_verified_parent_id') != parent_id
+                or not isinstance(parent_id, str) or not ID_PATTERN.fullmatch(parent_id)
+                or parent_id in seen):
+            return {}
+        seen.add(parent_id)
+        parent = AGENT_THREADS.metadata(parent_id)
+        parent_rollout = _resume_rollout_metadata(parent_id, require_source=True)
+        if not parent or parent.get('id') != parent_id or not parent_rollout:
+            return {}
+        if not parent.get('is_agent'):
+            if (not parent_rollout.get('desktop') or parent_rollout.get('_verified_is_agent')
+                    or parent_rollout.get('_verified_parent_conflict')):
+                return {}
+            catalog = desktop_catalog(SESSION_ROOT.parent, (parent_id,), int(time.time() // 5))
+            named = use_desktop_name(dict(parent_rollout), catalog.get(parent_id, {}))
+            return {'orchestrator_parent_id': parent_id, 'orchestrator_parent_name': named.get('title', '')}
+        current_id, current = parent_id, parent
+    return {}
+
+
+def request_owner_metadata(thread_id):
+    """Use the Desktop sidebar name instead of the rollout's first message."""
+    owner = _resume_rollout_metadata(thread_id)
+    agent = AGENT_THREADS.metadata(thread_id)
+    if agent and agent.get('is_agent'):
+        if not owner and MONITOR.ensure_selected_session(thread_id):
+            owner = _resume_rollout_metadata(thread_id)
+        if not owner:
+            return None
+        orchestration = _agent_orchestrator_metadata(thread_id, agent)
+        desktop = bool(owner.get('desktop') or orchestration)
+        return {**owner, 'desktop': desktop, 'source': 'subagent', 'agent_name': agent['name'],
+                'agent_path': agent['agent_path'], 'parent_id': agent['parent_id'],
+                'title': 'Agent · ' + agent['name'], **orchestration}
+    if owner and owner.get('desktop'):
+        catalog = desktop_catalog(SESSION_ROOT.parent, (thread_id,), int(time.time() // 5))
+        owner = use_desktop_name(dict(owner), catalog.get(thread_id, {}))
+    return owner
+
+
+PERMISSION_HOOK = PermissionHook(CONTROL_FOLDER, request_owner_metadata, NOTIFIER)
+HUMAN_INPUT = HumanInput(request_owner_metadata, NOTIFIER)
+
+
+def completed_tasks():
+    with MONITOR.lock:
+        sessions = tuple(MONITOR.files.values())
+    return [{'thread_id': s.id, 'turn_id': event['turn_id'], 'at': event['at'],
+             'title': s.title, 'body': event.get('body', s.last_assistant)}
+            for s in sessions
+            if is_desktop_session(s) and not is_subagent_session(s) and not s.summary(time.time(), set())['system_probe']
+            and s.id not in CONTROL.threads
+            for event in (s.completions or ([s.completion] if s.completion and s.completed else []))]
+
+
 EXTERNAL = ExternalControl(CONTROL_FOLDER / 'external-control', ROOT, CONTROL.command[0],
-                           _resume_rollout_metadata, NOTIFIER)
+                           request_owner_metadata, NOTIFIER, question_reader=MONITOR.desktop_questions,
+                           permission_hook=PERMISSION_HOOK, human_input=HUMAN_INPUT, completion_reader=completed_tasks)
+ATTACHMENTS = Attachments(CONTROL_FOLDER / 'attachments',
+                          lambda thread_id: CONTROL.threads.get(thread_id) or request_owner_metadata(thread_id))
+NOTIFICATION_CONTROL = NotificationControl(CONTROL, EXTERNAL, PERMISSION_HOOK, HUMAN_INPUT, NOTIFIER, auth=CONTROL_AUTH)
 
 
 _IDENTITY_LOCK = threading.Lock()
@@ -1775,23 +2494,82 @@ def get_connection_identity():
 
 def get_connection_info():
     """Discovery integration hook; only authenticated callers receive this data."""
-    return {**get_connection_identity(), 'origins': ['https://' + host for host in sorted(REMOTE_PROXY_HOSTS)]}
+    origins = []
+    for host in sorted(REMOTE_PROXY_HOSTS):
+        # Preserve the configured transport. Tailscale Serve on port 8765 is
+        # commonly HTTP; advertising it as HTTPS makes Android reject the
+        # paired route before proof, especially after a hotspot network change.
+        scheme = 'https' if host.rsplit(':', 1)[-1] == '443' or ':' not in host else 'http'
+        origins.append(scheme + '://' + host)
+    return {**get_connection_identity(), 'origins': origins}
+
+
+def content_security_policy():
+    # Alias probes carry no credentials and target only this PC's advertised
+    # addresses. Never enable arbitrary HTTP(S) destinations for the renderer.
+    origins = []
+    try:
+        values = get_connection_info().get('origins', [])
+        for value in values[:16] if isinstance(values, list) else []:
+            if not isinstance(value, str) or len(value) > 512 or re.search(r"[\s'\";\\]", value):
+                continue
+            parsed = urlsplit(value)
+            if (parsed.scheme not in ('http', 'https') or not parsed.hostname
+                    or parsed.username is not None or parsed.password is not None
+                    or parsed.path not in ('', '/') or parsed.query or parsed.fragment
+                    or not re.fullmatch(r'[A-Za-z0-9.\-:\[\]]+', parsed.netloc)
+                    or parsed.port is not None and not 1 <= parsed.port <= 65535):
+                continue
+            origin = parsed.scheme + '://' + parsed.netloc
+            if origin not in origins:
+                origins.append(origin)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    connect = ' '.join(["'self'", *origins])
+    return "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src " + connect + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def setup(self):
+        super().setup()
+        # Reuse framed GET connections instead of closing immediately after a
+        # large LAN response; idle clients cannot keep a worker indefinitely.
+        self.connection.settimeout(15)
+
     def log_message(self, fmt, *args):
         pass
 
-    def send_body(self, status, body, content_type, cookie=None):
+    def send_body(self, status, body, content_type, cookie=None, cache_control="no-store"):
+        # Pairing/auth responses never share compression with conversation data.
+        route = urlsplit(self.path).path
+        compressible = route in {'/', '/form-fields.js', '/control.js', '/view-options.js', '/accounts.js',
+            '/chat-shell.js', '/chat-filters.js', '/control.css', '/view-options.css',
+            '/accounts.css', '/chat-shell.css', '/chat-filters.css',
+            '/api/state', '/api/wall', '/api/session', '/api/requests', '/api/history'}
+        accepted = any(part.strip().split(';')[0].strip().lower() == 'gzip'
+                       and not re.search(r';\s*q=0(?:\.0*)?\s*$', part)
+                       for part in self.headers.get('Accept-Encoding', '').split(','))
+        encoded = status == 200 and compressible and len(body) >= 1024 and accepted
+        if encoded:
+            body = gzip.compress(body, compresslevel=5, mtime=0)
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
+        if self.close_connection:
+            self.send_header('Connection', 'close')
+        vary = (['Cookie'] if cache_control != "no-store" else []) + (['Accept-Encoding'] if compressible else [])
+        if vary:
+            self.send_header("Vary", ', '.join(vary))
+        if encoded:
+            self.send_header('Content-Encoding', 'gzip')
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.send_header("Content-Security-Policy", content_security_policy())
         try:
             self.end_headers()
             self.wfile.write(body)
@@ -1852,13 +2630,17 @@ class Handler(BaseHTTPRequestHandler):
         token = token.value if token else ''
         return local, token
 
-    def _session_cookie(self, token):
-        cookie = 'monitor_control=' + token + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800'
+    def _session_cookie(self, token, max_age=604800):
+        if max_age and CONTROL_AUTH.is_paired(token):
+            max_age = CONTROL_AUTH.PAIRED_SECONDS
+        cookie = f'monitor_control={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}'
         if self.request_origin().startswith('https:'):
             cookie += '; Secure'
         return cookie
 
     def do_POST(self):
+        # A rejected POST may still have an unread body. Never reuse its socket.
+        self.close_connection = True
         try:
             local, token = self.control_context(write=True)
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
@@ -1866,15 +2648,43 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Transfer-Encoding'):
                 raise ControlError('Không hỗ trợ kiểu truyền này')
             size = int(self.headers.get('Content-Length', '0'))
-            if not 0 < size <= 128 * 1024:
+            route = urlsplit(self.path).path
+            # Image turns are sent as bounded data URLs. Keep the overall
+            # request capped while allowing the client-side resized images.
+            limit = 28 * 1024 * 1024 if route == '/api/control/upload' else 8 * 1024 * 1024 if route in {'/api/control/action', '/api/control/external/action'} else 128 * 1024
+            if not 0 < size <= limit:
                 raise ControlError('Yêu cầu quá lớn hoặc trống', 413)
+            if route == '/api/control/upload' and not CONTROL_AUTH.check(token, self.headers.get('X-Monitor-CSRF', '')):
+                raise ControlError('Cần ghép nối thiết bị để tải tệp', 401)
             self.connection.settimeout(10)
             body = json.loads(self.rfile.read(size), parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
             if not isinstance(body, dict):
                 raise ControlError('JSON không hợp lệ')
-            route = urlsplit(self.path).path
+            if route == '/api/control/human-input':
+                keys = self.headers.get_all('X-Cockdex-Hook', [])
+                if not local or len(keys) != 1 or not PERMISSION_HOOK.authorized(keys[0]):
+                    raise ControlError('Kết nối câu hỏi không hợp lệ.', 403)
+                action = body.get('action')
+                if action not in {'create', 'poll', 'cancel'}:
+                    raise ControlError('Thao tác câu hỏi không hợp lệ.')
+                self.json(200, getattr(HUMAN_INPUT, action)(body))
+                return
+            if route == '/api/control/desktop-permission-hook':
+                keys = self.headers.get_all('X-Cockdex-Hook', [])
+                if not local or len(keys) != 1 or not PERMISSION_HOOK.authorized(keys[0]):
+                    raise ControlError('Kết nối hook không hợp lệ.', 403)
+                def connected():
+                    # The hook sends one request, then waits for its response. A
+                    # readable socket signals disconnect or unexpected data.
+                    return not select.select([self.connection], [], [], 0)[0]
+                decision = PERMISSION_HOOK.wait(body, connected=connected)
+                self.json(200, {'decision': decision})
+                return
             if route == '/api/control/pair/request':
-                self.json(200, CONTROL_AUTH.request_pair(body.get('nonce'), body.get('label', 'Điện thoại')))
+                pending = CONTROL_AUTH.request_pair(body.get('nonce'), body.get('label', 'Điện thoại'))
+                if pending['state'] == 'pending':
+                    NOTIFIER.show_pair(pending)
+                self.json(200, pending)
                 return
             if route == '/api/control/pair/status':
                 self.json(200, CONTROL_AUTH.pair_status(body.get('request_id'), body.get('nonce')))
@@ -1898,8 +2708,48 @@ class Handler(BaseHTTPRequestHandler):
             csrf = self.headers.get('X-Monitor-CSRF', '')
             if not csrf or not CONTROL_AUTH.check(token, csrf):
                 raise ControlError('Cần ghép nối thiết bị để điều khiển', 401)
+            if route == '/api/control/upload':
+                self.json(200, ATTACHMENTS.upload(body))
+                return
+            if route == '/api/control/unpair':
+                if local:
+                    raise ControlError('Hủy ghép nối trên thiết bị đã ghép', 403)
+                CONTROL_AUTH.revoke(token)
+                self.json(200, {'unpaired': True}, cookie=self._session_cookie('', max_age=0))
+                return
+            if route == '/api/control/notification-preferences':
+                try:
+                    value = (NOTIFICATION_PREFERENCES.update(body) if local
+                             else CONTROL_AUTH.set_notification_preferences(token, body))
+                except ValueError as exc:
+                    raise ControlError(str(exc), 400)
+                except OSError:
+                    raise ControlError('Không lưu được cài đặt thông báo.', 500)
+                self.json(200, value)
+                return
+            if route == '/api/control/push':
+                device_token = body.get('token')
+                if local or set(body) != {'token'} or (device_token is not None and not CONTROL_AUTH.valid_push_token(device_token)):
+                    raise ControlError('Đăng ký thông báo không hợp lệ', 400)
+                if device_token is not None and not PUSH.validate(device_token):
+                    self.json(200, {'enabled': False})
+                    return
+                CONTROL_AUTH.set_push_token(token, device_token)
+                self.json(200, {'enabled': device_token is not None})
+                return
             if route == '/api/control/external/action':
+                body = ATTACHMENTS.prepare(body)
+                if body.get('transport') == HUMAN_TRANSPORT and not local and not CONTROL_AUTH.is_paired(token):
+                    raise ControlError('Cần thiết bị đã ghép nối để trả lời.', 403)
+                if body.get('transport') == HOOK_TRANSPORT:
+                    response = body.get('response')
+                    defer = isinstance(response, dict) and response.get('decision') == 'defer'
+                    if not defer and (local or not CONTROL_AUTH.is_paired(token)):
+                        raise ControlError('Duyệt yêu cầu này trên điện thoại đã ghép nối.', 403)
                 self.json(200, EXTERNAL.perform(body))
+                return
+            if route == '/api/control/notification/respond':
+                self.json(200, NOTIFICATION_CONTROL.respond(body, local=local, paired=CONTROL_AUTH.is_paired(token)))
                 return
             if route == '/api/control/pet':
                 try:
@@ -1925,9 +2775,11 @@ class Handler(BaseHTTPRequestHandler):
             if route == '/api/control/desktop':
                 if not local:
                     raise ControlError('Thiết lập khởi động trên máy tính', 403)
-                if set(body) != {'startup'} or not isinstance(body['startup'], bool):
+                if (not body or set(body) - {'startup', 'show_window'}
+                        or any(not isinstance(value, bool) for value in body.values())):
                     raise ControlError('Thiết lập khởi động không hợp lệ')
-                self.json(200, desktop_preferences().update(body['startup']))
+                preferences = desktop_preferences()
+                self.json(200, preferences.update(body.get('startup', preferences.snapshot()['enabled']), body.get('show_window')))
                 return
             if route == '/api/control/desktop/shutdown':
                 if not local:
@@ -1936,8 +2788,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ControlError('Yêu cầu thoát không hợp lệ')
                 with CONTROL.lock:
                     busy = any(item.get('status') == 'running' for item in CONTROL.threads.values()) or bool(CONTROL.pending)
+                busy = busy or bool(PERMISSION_HOOK.pending())
+                busy = busy or bool(HUMAN_INPUT.pending())
                 if busy and not body.get('force'):
-                    raise ControlError('Có tác vụ hoặc yêu cầu đang chờ. Thoát sẽ dừng các tác vụ do Cockpit quản lý.', 409)
+                    raise ControlError('Có tác vụ hoặc yêu cầu đang chờ. Thoát sẽ dừng các tác vụ do Cockdex quản lý.', 409)
                 self.json(200, {'accepted': True})
                 threading.Thread(target=self.server.shutdown, name='cockpit-shutdown', daemon=True).start()
                 return
@@ -1950,7 +2804,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ControlError('Cho phép thiết bị trên máy tính', 403)
                 self.json(200, CONTROL_AUTH.approve_pair(body.get('request_id'), body.get('decision')))
             elif route == '/api/control/action':
-                self.json(200, CONTROL.perform(body))
+                self.json(200, CONTROL.perform(ATTACHMENTS.prepare(body)))
             else:
                 raise ControlError('Không tìm thấy đường dẫn', 404)
         except ControlError as exc:
@@ -1961,12 +2815,130 @@ class Handler(BaseHTTPRequestHandler):
             self.json(500, {'error': 'Không thực hiện được; kiểm tra trạng thái phiên trước khi gửi lại'})
 
     def do_GET(self):
+        url = urlsplit(self.path)
         try:
-            self.control_context()
+            if url.path in {'/api/android-update', DOWNLOAD_PATH}:
+                # Public fixed binaries must work after app-to-browser links.
+                # Private APIs keep their cross-site rejection unchanged.
+                self.request_origin()
+            else:
+                self.control_context()
         except ControlError as exc:
             self.json(exc.status, {'error': str(exc)})
             return
-        url = urlsplit(self.path)
+        if url.path == '/api/control/agents':
+            try:
+                _, token = self.control_context()
+                if not CONTROL_AUTH.check(token):
+                    raise ControlError('Cần ghép nối thiết bị để xem agent', 401)
+                try:
+                    query = parse_qs(url.query, max_num_fields=1, keep_blank_values=True)
+                except ValueError:
+                    raise ControlError('Định danh hội thoại không hợp lệ', 400) from None
+                if set(query) != {'thread_id'} or len(query['thread_id']) != 1 or not ID_PATTERN.fullmatch(query['thread_id'][0]):
+                    raise ControlError('Định danh hội thoại không hợp lệ', 400)
+                with MONITOR.lock:
+                    now = time.time()
+                    rows = [session.summary(now, MONITOR.lock_ids) for session in MONITOR.files.values()
+                            if session.id == query['thread_id'][0] or is_subagent_session(session)]
+                result = AGENT_THREADS.snapshot(query['thread_id'][0], rows)
+                self.json(200 if result is not None else 404, result if result is not None else {'error': 'Không tìm thấy hội thoại'})
+            except ControlError as error:
+                self.json(error.status, {'error': str(error)})
+            except ValueError:
+                self.json(503, {'error': 'Chưa đọc được đầy đủ danh sách agent. Thử lại sau.'})
+            return
+        if url.path in {'/api/android-update', DOWNLOAD_PATH}:
+            # Public install artifacts, still bound to private peer/known Host.
+            if url.query or url.fragment:
+                self.json(400, {'available': False, 'error': 'Yêu cầu tải Android không hợp lệ'})
+                return
+            if url.path == '/api/android-update':
+                metadata = ANDROID_UPDATES.metadata()
+                self.json(200 if metadata['available'] else 404, metadata)
+                return
+            try:
+                metadata, source = ANDROID_UPDATES.open_artifact()
+            except AndroidUpdateUnavailable:
+                self.json(404, {'available': False, 'error': 'Chưa có bản Android đã xác minh để tải.'})
+                return
+            with source:
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/vnd.android.package-archive')
+                self.send_header('Content-Length', str(metadata['size']))
+                self.send_header('Content-Disposition', 'attachment; filename="' + APK_NAME + '"')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Referrer-Policy', 'no-referrer')
+                try:
+                    self.end_headers()
+                    remaining = metadata['size']
+                    while remaining:
+                        chunk = source.read(min(64 * 1024, remaining))
+                        if not chunk:
+                            self.close_connection = True
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+                except (ConnectionError, TimeoutError, OSError):
+                    self.close_connection = True
+            return
+        if url.path == '/api/control/notification/status':
+            try:
+                local, token = self.control_context()
+                if not CONTROL_AUTH.check(token):
+                    raise ControlError('Cần ghép nối thiết bị để điều khiển', 401)
+                query = parse_qs(url.query, max_num_fields=2, keep_blank_values=True)
+                if set(query) != {'thread_id', 'request_key'} or any(len(values) != 1 for values in query.values()):
+                    raise ControlError('Mã yêu cầu không hợp lệ')
+                self.json(200, NOTIFICATION_CONTROL.status(query['thread_id'][0], query['request_key'][0]))
+            except ControlError as exc:
+                self.json(exc.status, {'error': str(exc)})
+            except ValueError:
+                self.json(400, {'error': 'Mã yêu cầu không hợp lệ'})
+            return
+        if url.path == '/api/control/chat-message':
+            try:
+                _, token = self.control_context(write=bool(self.headers.get('Origin')))
+                if not CONTROL_AUTH.check(token):
+                    raise ControlError('Cần ghép nối thiết bị để đọc đầy đủ tin nhắn', 401)
+                query = parse_qs(url.query, max_num_fields=3, keep_blank_values=True)
+                if set(query) != {'thread_id', 'entry', 'history_version'} or any(len(value) != 1 for value in query.values()):
+                    raise ValueError('Invalid message query')
+                thread_id, version = query['thread_id'][0], query['history_version'][0]
+                if (not ID_PATTERN.fullmatch(thread_id) or not re.fullmatch(r'[1-9][0-9]{0,15}', query['entry'][0])
+                        or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', version)):
+                    raise ValueError('Invalid message identity')
+                result = MONITOR.chat_message(thread_id, int(query['entry'][0]), version)
+                if result is None:
+                    raise ControlError('Tin nhắn không còn trong lịch sử phiên', 404)
+                self.json(200, result)
+            except ControlError as exc:
+                self.json(exc.status, {'error': str(exc)})
+            except (OSError, ValueError, TypeError, RecursionError):
+                self.json(404, {'error': 'Không đọc được đầy đủ tin nhắn'})
+            return
+        if url.path == '/api/control/chat-image':
+            try:
+                local, token = self.control_context()
+                if not local and not CONTROL_AUTH.check(token):
+                    raise ControlError('Cần ghép nối điện thoại để xem ảnh', 401)
+                query = parse_qs(url.query, max_num_fields=3, keep_blank_values=True)
+                if set(query) != {'id', 'entry', 'image'} or any(len(value) != 1 for value in query.values()):
+                    raise ValueError('Invalid image query')
+                thread_id = query['id'][0]
+                if not ID_PATTERN.fullmatch(thread_id):
+                    raise ValueError('Invalid thread ID')
+                image = MONITOR.chat_image(thread_id, int(query['entry'][0]), int(query['image'][0]))
+                if image is None:
+                    raise ControlError('Ảnh không còn trong lịch sử phiên', 404)
+                mime, data = image
+                self.send_body(200, data, mime, cache_control='private, max-age=300')
+            except ControlError as exc:
+                self.json(exc.status, {'error': str(exc)})
+            except (OSError, ValueError, TypeError, RecursionError):
+                self.json(404, {'error': 'Không đọc được ảnh đính kèm'})
+            return
         if url.path == '/api/control/pet/preview':
             try:
                 local, token = self.control_context(write=bool(self.headers.get('Origin')))
@@ -2072,12 +3044,67 @@ class Handler(BaseHTTPRequestHandler):
             except ControlError as exc:
                 self.json(exc.status, {'error': str(exc)})
             return
+        if url.path == '/api/control/notification-preferences':
+            try:
+                local, token = self.control_context()
+                if not CONTROL_AUTH.check(token):
+                    raise ControlError('Cần ghép nối thiết bị để đổi thông báo', 401)
+                self.json(200, NOTIFICATION_PREFERENCES.snapshot() if local
+                          else CONTROL_AUTH.get_notification_preferences(token))
+            except ControlError as exc:
+                self.json(exc.status, {'error': str(exc)})
+            return
         if url.path == '/api/control/status':
             try:
                 local, token = self.control_context()
                 csrf = CONTROL_AUTH.check(token)
-                self.json(200, {'local': local, 'authenticated': bool(csrf), 'csrf': csrf},
+                self.json(200, {'local': local, 'authenticated': bool(csrf), 'csrf': csrf,
+                                **({'auth_persistence_error': CONTROL_AUTH.persistence_error} if local else {}),
+                                'push_available': bool(csrf and not local and PUSH.available),
+                                **({'push_diagnostics': PUSH.diagnostics()} if csrf and local else {})},
                           cookie=self._session_cookie(token) if csrf else None)
+            except ControlError as exc:
+                self.json(exc.status, {'error': str(exc)})
+            return
+        if url.path == '/api/control/alerts':
+            try:
+                local, token = self.control_context()
+                if not CONTROL_AUTH.check(token):
+                    raise ControlError('Cần ghép nối thiết bị để nhận thông báo', 401)
+                if (not local and CONTROL_AUTH.is_paired(token)
+                        and not CONTROL_AUTH.get_notification_preferences(token)['questions']):
+                    self.json(200, {'alerts': []})
+                    return
+                core = CONTROL.snapshot(summary=True)
+                shared = EXTERNAL.snapshot(summary=True)
+                pending = {}
+                for item in [*core.get('pending', []), *shared.get('pending', [])]:
+                    if item.get('state') != 'pending' or not ID_PATTERN.fullmatch(item.get('thread_id', '')):
+                        continue
+                    key = item.get('key', '')
+                    if re.fullmatch(r'[A-Za-z0-9_-]{1,128}', key):
+                        pending[key] = item
+                    if len(pending) == 48:
+                        break
+                if not pending:
+                    self.json(200, {'alerts': []})
+                    return
+                ids = {item['thread_id'] for item in pending.values()}
+                names = {item['id']: item.get('title') for item in [*core.get('threads', []), *shared.get('threads', [])]
+                         if item['id'] in ids}
+                with MONITOR.lock:
+                    for session in MONITOR.files.values():
+                        if session.id in ids and session.id not in names:
+                            names[session.id] = session.title
+                desktop = desktop_catalog(SESSION_ROOT.parent, tuple(sorted(ids)), int(time.time() // 3))
+                alerts = []
+                for key, item in pending.items():
+                    thread_id = item['thread_id']
+                    name = desktop.get(thread_id, {}).get('name') or names.get(thread_id) or 'Codex'
+                    question = item.get('method') in {'item/tool/requestUserInput', 'mcpServer/elicitation/request'}
+                    alerts.append({'id': key, 'thread_id': thread_id, 'title': safe_text(' '.join(name.split()), 100),
+                                   'kind': 'question' if question else 'approval'})
+                self.json(200, {'alerts': alerts})
             except ControlError as exc:
                 self.json(exc.status, {'error': str(exc)})
             return
@@ -2093,11 +3120,16 @@ class Handler(BaseHTTPRequestHandler):
                 if ID_PATTERN.fullmatch(thread) and thread not in CONTROL.threads:
                     candidate = control_resume_candidate(thread)
                 shared = EXTERNAL.snapshot(thread_id=thread, summary=query.get('summary', ['1'])[0] == '1')
-                def combined_version(core):
-                    return int(hashlib.sha256(json.dumps([core, shared, candidate], sort_keys=True,
-                                   separators=(',', ':')).encode()).hexdigest()[:12], 16)
+                pending_ids = {item['thread_id'] for item in shared['pending']}
                 with CONTROL.lock:
-                    current_version = combined_version(CONTROL.version)
+                    pending_ids.update(item['thread_id'] for item in CONTROL.pending.values())
+                    owned = list(CONTROL.threads.values())
+                    core_version = CONTROL.version
+                hidden = hidden_control_probes([*owned, *shared['threads']], pending_ids)
+                def combined_version(core):
+                    return int(hashlib.sha256(json.dumps([core, shared, candidate, hidden], sort_keys=True,
+                                   separators=(',', ':')).encode()).hexdigest()[:12], 16)
+                current_version = combined_version(core_version)
                 if version == current_version:
                     value = {'version': current_version, 'unchanged': True}
                 else:
@@ -2105,9 +3137,15 @@ class Handler(BaseHTTPRequestHandler):
                     value['version'] = combined_version(value['version'])
                     existing = {item['id'] for item in value.get('threads', [])}
                     value['threads'].extend(item for item in shared['threads'] if item['id'] not in existing)
+                    if hidden:
+                        value['threads'] = [item for item in value['threads'] if item['id'] not in hidden]
                     value['pending'].extend(shared.get('pending', []))
                 value['candidate'] = candidate
                 value['notification_error'] = NOTIFIER.error
+                if local:
+                    waiting = [item for item in CONTROL_AUTH.pending_pairs() if item['state'] == 'pending']
+                    value['pair_pending'] = len(waiting)
+                    value['latest_pair_request'] = waiting[-1]['request_id'] if waiting else ''
                 self.json(200, value)
             except ControlError as exc:
                 self.json(exc.status, {'error': str(exc)})
@@ -2117,7 +3155,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             self.send_body(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
             return
-        if url.path in {'/control.js', '/control.css', '/view-options.js', '/view-options.css', '/accounts.js', '/accounts.css', '/chat-filters.js', '/chat-filters.css', '/chat-shell.js', '/chat-shell.css'}:
+        if url.path in {'/form-fields.js', '/control.js', '/control.css', '/view-options.js', '/view-options.css', '/accounts.js', '/accounts.css', '/chat-filters.js', '/chat-filters.css', '/chat-shell.js', '/chat-shell.css'}:
             mime = 'application/javascript' if url.path.endswith('.js') else 'text/css'
             self.send_body(200, (ROOT / url.path[1:]).read_bytes(), mime + '; charset=utf-8')
             return
@@ -2153,7 +3191,7 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/state":
                 feeds = args.get("feeds", ["brief"])[0]
                 source = args.get("source", ["all"])[0]
-                if feeds not in {"brief", "full", "none"} or source not in {"all", "cli"}:
+                if feeds not in {"brief", "full", "none"} or source not in {"all", "cli", "desktop"}:
                     raise ValueError("Tùy chọn dữ liệu không hợp lệ")
                 feed_ids = args.get("feed_ids", [None])[0]
                 if feed_ids is not None:
@@ -2195,7 +3233,7 @@ def selftest():
     state = MONITOR.state("today", "", False, full=True)
     joined = sum(s["local"] and s["requests"] > 0 for s in state["sessions"])
     print("Sessions parsed today:", state["parsed_sessions"])
-    print("Cockpit requests last 24h:", state["stats"]["24h"]["requests"])
+    print("Cockdex requests last 24h:", state["stats"]["24h"]["requests"])
     print("Threads joined:", joined)
     print("3 most recent sessions:")
     labels = {"running": "đang chạy", "idle": "chờ lệnh", "done": "xong", "stopped": "dừng", "unknown": "không rõ phiên", "loading": "đang đọc log"}
@@ -2213,7 +3251,7 @@ def claim_server_instance(port):
     if os.name != "nt":
         return True
     import msvcrt
-    folder = Path(os.environ.get("LOCALAPPDATA", str(ROOT))) / "CodexPoolMonitor"
+    folder = DATA_FOLDER
     folder.mkdir(parents=True, exist_ok=True)
     guard = (folder / ("server-" + str(port) + ".lock")).open("a+b")
     try:
@@ -2227,7 +3265,7 @@ def claim_server_instance(port):
 
 def main():
     global get_connection_info
-    parser = argparse.ArgumentParser(description="Codex Cockpit")
+    parser = argparse.ArgumentParser(description="Cockdex")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument('--host', choices=['127.0.0.1', '0.0.0.0'], default='0.0.0.0')
     parser.add_argument('--no-discovery', action='store_true')
@@ -2250,9 +3288,9 @@ def main():
     try:
         from discovery import DiscoveryAdvertiser, connection_info
         identity = get_connection_identity()
-        get_connection_info = lambda: {**identity, **connection_info(args.port, REMOTE_PROXY_HOSTS, server_id=identity['server_id'])}
+        get_connection_info = lambda: {**identity, **connection_info(args.port, REMOTE_PROXY_HOSTS, server_id=identity['server_id'], addresses=bindings.addresses())}
         if args.host != '127.0.0.1' and args.port == 8765 and not args.no_discovery:
-            advertiser = DiscoveryAdvertiser(CONTROL_FOLDER, args.port, REMOTE_PROXY_HOSTS, server_id=identity['server_id'], on_addresses_changed=bindings.refresh)
+            advertiser = DiscoveryAdvertiser(CONTROL_FOLDER, args.port, REMOTE_PROXY_HOSTS, server_id=identity['server_id'], on_addresses_changed=bindings.refresh, address_provider=bindings.addresses)
     except (ImportError, OSError, RuntimeError):
         # Local operation remains available when multicast is unavailable.
         advertiser = None
@@ -2263,13 +3301,15 @@ def main():
         EXTERNAL.start()
         PET.attach(args.port)
         if __import__("sys").stdout:
-            print("Codex Cockpit: http://127.0.0.1:%d" % args.port, flush=True)
+            print("Cockdex: http://127.0.0.1:%d" % args.port, flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:
             PET.stop()
+            PERMISSION_HOOK.close()
+            HUMAN_INPUT.close()
             if advertiser:
                 advertiser.stop()
             bindings.close()

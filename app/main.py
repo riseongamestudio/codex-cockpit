@@ -84,17 +84,17 @@ def smoke_gui(arguments):
         root = Path(__file__).resolve().parent
         icon = root / "monitor.ico"
         html = """<!doctype html><html><head><meta charset="utf-8">
-<title>Codex Cockpit - Native smoke test</title><style>
+<title>Cockdex - Native smoke test</title><style>
 html,body{margin:0;height:100%;background:#171719;color:#eee;font:16px 'Segoe UI',sans-serif}
 body{display:grid;place-items:center}.card{width:440px;padding:44px;border:1px solid #333;
 border-radius:18px;background:#202023}h1{font-size:27px;font-weight:600;margin:0 0 16px}
 p{color:#aaa;line-height:1.7;margin:0}.ok{margin:24px 0;color:#8dddb4;font-size:14px}
-</style></head><body><main class="card"><h1>Codex Cockpit</h1>
+</style></head><body><main class="card"><h1>Cockdex</h1>
 <p>Native Windows rendering verification</p><div class="ok">Pythonnet / .NET / WebView2 loaded</div>
 <p>Isolated test window. No account or conversation data is loaded.<br>This window closes automatically.</p>
 </main></body></html>"""
         with tempfile.TemporaryDirectory(prefix="codex-cockpit-gui-") as profile:
-            window = webview.create_window("Codex Cockpit - Native smoke test", html=html,
+            window = webview.create_window("Cockdex - Native smoke test", html=html,
                                            width=840, height=600, background_color="#171719",
                                            zoomable=True, text_select=True)
 
@@ -102,7 +102,7 @@ p{color:#aaa;line-height:1.7;margin:0}.ok{margin:24px 0;color:#8dddb4;font-size:
                 try:
                     state = window.evaluate_js("({title:document.title,ready:document.readyState,"
                                                "width:innerWidth,height:innerHeight,body:document.body.innerText})")
-                    if state.get("ready") != "complete" or "Codex Cockpit" not in state.get("title", ""):
+                    if state.get("ready") != "complete" or "Cockdex" not in state.get("title", ""):
                         raise RuntimeError("Native DOM readback did not match the smoke page")
                     record(status="ready", loaded=True, dom=state, renderer="edgechromium",
                            ready_at=time.time())
@@ -165,13 +165,13 @@ def main():
         return server.main()
     if not webview2_installed():
         message = (
-            "Codex Cockpit needs Microsoft Edge WebView2 Runtime.\n\n"
-            "Install the Evergreen Runtime, then open CodexCockpit.exe again:\n"
+            "Cockdex needs Microsoft Edge WebView2 Runtime.\n\n"
+            "Install the Evergreen Runtime, then open Cockdex.exe again:\n"
             "https://developer.microsoft.com/microsoft-edge/webview2/\n\n"
             "Python is included; you do not need to install it."
         )
         if sys.platform == "win32":
-            ctypes.windll.user32.MessageBoxW(None, message, "Codex Cockpit", 0x10)
+            ctypes.windll.user32.MessageBoxW(None, message, "Cockdex", 0x10)
         elif sys.stderr:
             print(message, file=sys.stderr)
         return 1

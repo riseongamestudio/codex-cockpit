@@ -29,10 +29,11 @@ class Core:
     def __init__(self): self.lock=threading.RLock();self.threads={};self.pending={};self.version=7;self.calls=[]
     def snapshot(self,**options):
         self.calls.append(options)
-        return {'version':self.version,'threads':[],'pending':[]}
+        return {'version':self.version,'threads':list(self.threads.values()),'pending':list(self.pending.values())}
 
 class Session:
     id=DESKTOP
+    title='Existing Desktop history'
     def summary(self,now,locks):
         return {'id':DESKTOP,'title':'Existing Desktop history','status':'idle','last_activity':now-20,'entries_seen':4}
 
@@ -43,6 +44,12 @@ with tempfile.TemporaryDirectory(prefix='cockpit-external-state-') as directory:
         m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
     original_control,original_external=m.CONTROL,m.EXTERNAL
     try:
+        raw_owner={'desktop':True,'title':'First message with a long path','cwd':'D:/fixture'}
+        with patch.object(m,'_resume_rollout_metadata',return_value=raw_owner), patch.object(m,'desktop_catalog',return_value={DESKTOP:{'name':'Tool Codex'}}):
+            assert m.request_owner_metadata(DESKTOP)['title']=='Tool Codex'
+            assert raw_owner['title']=='First message with a long path','Notification lookup must not mutate cached rollout metadata'
+        with patch.object(m,'_resume_rollout_metadata',return_value={'desktop':False,'title':'CLI fixture'}), patch.object(m,'desktop_catalog') as names:
+            assert m.request_owner_metadata(DESKTOP)['title']=='CLI fixture' and not names.called
         from control import ControlAuth
         from pet_notifications import ActivityLedger
         m.CONTROL_AUTH=ControlAuth(folder/'auth',persistent=False)
@@ -51,9 +58,9 @@ with tempfile.TemporaryDirectory(prefix='cockpit-external-state-') as directory:
         session=Session()
         m.MONITOR=SimpleNamespace(lock=threading.RLock(),lock_ids=set(),files={'fixture-history':session})
         m.control_resume_candidate=lambda thread:{'eligible':False,'reason':'Existing Desktop'}
-        def route(version=-1,authenticated=True,fetch_site=None):
+        def route(version=-1,authenticated=True,fetch_site=None,alerts=False):
             handler=object.__new__(m.Handler)
-            handler.path=f'/api/control/state?thread_id={DESKTOP}&summary=0&version={version}'
+            handler.path='/api/control/alerts' if alerts else f'/api/control/state?thread_id={DESKTOP}&summary=0&version={version}'
             handler.headers=Message();handler.headers['Host']='127.0.0.1:19998'
             if authenticated: handler.headers['Cookie']='monitor_control='+token
             if fetch_site: handler.headers['Sec-Fetch-Site']=fetch_site
@@ -64,6 +71,16 @@ with tempfile.TemporaryDirectory(prefix='cockpit-external-state-') as directory:
 
         assert route(authenticated=False)[0]==401 and not m.EXTERNAL.calls,'Authentication precedes external state access'
         assert route(fetch_site='cross-site')[0]==403 and not m.EXTERNAL.calls
+        assert route(authenticated=False,alerts=True)[0]==401
+        assert route(fetch_site='cross-site',alerts=True)[0]==403 and not m.EXTERNAL.calls
+        pending_approval={**REQUEST,'key':'approval-key','method':'item/commandExecution/requestApproval',
+                          'params':{'command':'Private command'}}
+        m.EXTERNAL.requests=[REQUEST,pending_approval,{**REQUEST,'key':'resolved','state':'sending'}]
+        with patch.object(m,'desktop_catalog',return_value={DESKTOP:{'name':'Desktop fixture'}}):
+            assert route(alerts=True)==(200,{'alerts':[
+                {'id':REQUEST['key'],'thread_id':DESKTOP,'title':'Desktop fixture','kind':'question'},
+                {'id':'approval-key','thread_id':DESKTOP,'title':'Desktop fixture','kind':'approval'}]})
+        m.EXTERNAL.requests=[copy.deepcopy(REQUEST)]
         status,first=route();assert status==200
         assert first['threads']==[] and first['pending']==[REQUEST]
         assert m.EXTERNAL.calls[-1]=={'thread_id':DESKTOP,'summary':False}
@@ -104,6 +121,17 @@ with tempfile.TemporaryDirectory(prefix='cockpit-external-state-') as directory:
         assert not resolved_activity['pending'] and resolved_activity['pet_state']=='idle'
         assert next(row for row in ledger.seen if row['id']==DESKTOP)['request_marker'] is None
         assert not resolved_activity['activity'],'Resolved Desktop attention disappears from the pet without a fabricated controller thread'
+        retry=folder/'Temp/claude/1234/5678-abcd/scratchpad/codex'
+        retry.mkdir(parents=True)
+        (retry/'run-job.sh').write_text('until echo "Reply with the single word OK." | codex exec -s read-only -; do sleep 1; done\n')
+        probe_id='00000000-0000-0000-0000-000000000082'
+        real_id='00000000-0000-0000-0000-000000000083'
+        probe={'id':probe_id,'status':'disconnected','title':m.HEALTH_PROBE_PROMPT,'cwd':str(retry)}
+        similar={**probe,'id':real_id,'cwd':'D:/Workspace'}
+        m.CONTROL.threads={probe_id:probe,real_id:similar}
+        assert route()[1]['threads']==[similar], 'A registered retry probe stays hidden without suppressing an unrelated chat title'
+        m.CONTROL.pending={'p':{**REQUEST,'thread_id':probe_id}}
+        assert [row['id'] for row in route()[1]['threads']]==[probe_id,real_id], 'Keep the route to any pending user request'
     finally:
         original_external.close();original_control.close();m.NOTIFIER.close()
 

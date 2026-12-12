@@ -10,10 +10,11 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
-CURRENT_VERSION = '0.1.5'
-REPOSITORY = 'riseongamestudio/codex-cockpit'
+CURRENT_VERSION = '0.1.20'
+REPOSITORY = 'riseongamestudio/Cockdex'
 API_URL = 'https://api.github.com/repos/' + REPOSITORY + '/releases?per_page=20'
-ASSETS = {'windows_url': 'CodexCockpit-windows-x64.zip', 'android_url': 'CodexCockpit-android.apk'}
+ASSETS = {'windows_url': 'Cockdex-windows-x64.zip', 'android_url': 'Cockdex-android.apk'}
+LEGACY_ASSETS = {'windows_url': 'CodexCockpit-windows-x64.zip', 'android_url': 'CodexCockpit-android.apk'}
 _SEMVER = re.compile(r'v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z')
 
 
@@ -69,13 +70,13 @@ def release_info(releases, current=CURRENT_VERSION):
         result = {'latest': tag[1:] if tag.startswith('v') else tag, 'release_url': release_url,
                   'windows_url': None, 'android_url': None}
         assets = release.get('assets', [])
-        for asset in assets if isinstance(assets, list) else []:
-            if not isinstance(asset, dict) or asset.get('state', 'uploaded') != 'uploaded':
-                continue
-            for key, name in ASSETS.items():
-                if asset.get('name') == name:
-                    result[key] = allowed_url(asset.get('browser_download_url'),
-                                              '/' + REPOSITORY + '/releases/download/' + tag + '/' + name)
+        links = {asset['name']: asset.get('browser_download_url')
+                 for asset in assets if isinstance(asset, dict) and isinstance(asset.get('name'), str)
+                 and asset.get('state', 'uploaded') == 'uploaded'} if isinstance(assets, list) else {}
+        base = '/' + REPOSITORY + '/releases/download/' + tag + '/'
+        for key, name in ASSETS.items():
+            legacy = LEGACY_ASSETS[key]
+            result[key] = allowed_url(links.get(name), base + name) or allowed_url(links.get(legacy), base + legacy)
         candidates.append((parsed, result))
     if not candidates:
         return {'latest': None, 'release_url': None, 'windows_url': None, 'android_url': None}
@@ -89,7 +90,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 def fetch_releases():
     request = Request(API_URL, headers={'Accept': 'application/vnd.github+json',
-                                      'User-Agent': 'CodexCockpit/' + CURRENT_VERSION})
+                                      'User-Agent': 'Cockdex/' + CURRENT_VERSION})
     with build_opener(_NoRedirect()).open(request, timeout=6) as response:
         if response.geturl() != API_URL:
             raise ValueError('Unexpected release endpoint')

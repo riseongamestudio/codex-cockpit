@@ -8,13 +8,14 @@
 .view-options-filter svg{width:15px;height:15px}
 .view-options-badge{display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 3px;border-radius:4px;background:var(--selected);font-size:9px}
 .view-options-count{margin-left:auto;font-size:10px;white-space:nowrap;color:var(--muted)}
-.view-options-panel{position:fixed;inset:auto;width:min(400px,calc(100vw - 24px));max-height:calc(100dvh - 32px);margin:0;padding:18px;border:1px solid #424242;border-radius:14px;background:#242424;color:var(--text);box-shadow:0 16px 50px #0006;overflow:auto;overscroll-behavior:contain}
+.view-options-panel{position:fixed;inset:auto;width:min(400px,calc(100vw - 24px));max-height:calc(var(--app-height,100dvh) - 24px);margin:0;padding:18px;border:1px solid #424242;border-radius:14px;background:#242424;color:var(--text);box-shadow:0 16px 50px #0006;overflow:auto;overscroll-behavior:contain}
 .view-options-panel::backdrop{background:#0006}
-.view-options-heading{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:14px}
+.view-options-heading{position:sticky;top:0;z-index:1;background:#242424;display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:14px}
 .view-options-heading h2{margin:0;font-size:14px;font-weight:550}
 .view-options-close{width:30px;min-height:30px;padding:2px;border:0;border-radius:7px;font-size:22px;line-height:1;color:#aaa;background:transparent}
 .view-options-fields{display:grid;gap:13px;min-width:0}
 .view-options-fields>label,.view-options-display>label{display:grid!important;grid-template-columns:1fr!important;gap:6px!important;min-width:0;margin:0!important;font-size:11px!important;color:var(--muted)}
+.view-options-fields>.search{position:relative}
 .view-options-panel select{display:block;width:100%;max-width:none;min-height:36px;padding:8px 10px;border:1px solid #414141;border-radius:8px;background:#2b2b2b;color:var(--text);font:inherit;font-size:12px}
 .view-options-fields>details{min-width:0}
 .view-options-display:empty{display:none}.view-options-display:not(:empty){display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;gap:12px;margin-bottom:17px;padding-bottom:17px;border-bottom:1px solid #363636}

@@ -60,6 +60,8 @@ with tempfile.TemporaryDirectory() as temp:
     spec.loader.exec_module(m)
     m.CONTROL_FOLDER = folder / 'http'
     m.CONTROL_AUTH = ControlAuth(m.CONTROL_FOLDER)
+    pairing_notices = []
+    m.NOTIFIER.show_pair = lambda request: pairing_notices.append(request['request_id'])
     first_identity = m.get_connection_identity()
     assert m.get_connection_identity() == first_identity
     server = ThreadingHTTPServer(('127.0.0.1', 0), m.Handler)
@@ -95,6 +97,7 @@ with tempfile.TemporaryDirectory() as temp:
         nonce = secrets.token_hex(32)
         status, pending, _ = call('/api/control/pair/request', {'nonce': nonce, 'label': 'Fixture phone'}, host=remote_host)
         assert status == 200
+        assert pairing_notices == [pending['request_id']]
         payload = {'request_id': pending['request_id'], 'nonce': nonce}
         assert call('/api/control/pair/claim', payload, host=remote_host)[0] == 409
         decision = {'request_id': pending['request_id'], 'decision': 'approve'}
@@ -118,6 +121,7 @@ with tempfile.TemporaryDirectory() as temp:
         status, info, _ = call('/api/connection-info', host=remote_host, cookie=remote_cookie)
         assert status == 200 and info['server_id'] == first_identity['server_id']
         assert len(info['proof_secret']) == 64 and isinstance(info['origins'], list)
+        assert info['origins'] == ['http://' + remote_host], 'Advertised route must preserve configured HTTP/HTTPS transport'
         proof_nonce = secrets.token_hex(32)
         status, proof, _ = call('/api/connection-proof?nonce=' + proof_nonce, host=remote_host)
         assert status == 200 and 'proof_secret' not in proof and 'csrf' not in proof
@@ -135,6 +139,17 @@ with tempfile.TemporaryDirectory() as temp:
         assert call('/api/connection-proof?nonce=invalid', host=remote_host)[0] == 400
         status, _, renewed = call('/api/control/status', host=remote_host, cookie=remote_cookie, forwarded='https')
         assert status == 200 and 'Path=/' in renewed['Set-Cookie'] and '; Secure' in renewed['Set-Cookie']
+        assert call('/api/control/unpair', {}, cookie=cookie, csrf=local_csrf)[0] == 403
+        registration = {'token': 'device-fixture:token-1234567890'}
+        m.PUSH.validate = lambda token: token == registration['token']
+        assert call('/api/control/push', registration, cookie=cookie, csrf=local_csrf)[0] == 400
+        status, push, _ = call('/api/control/push', registration, host=remote_host, cookie=remote_cookie, csrf=claim['csrf'])
+        assert status == 200 and push['enabled']
+        assert ControlAuth(m.CONTROL_FOLDER).push_tokens() == (registration['token'],)
+        status, unpaired, revoked_headers = call('/api/control/unpair', {}, host=remote_host, cookie=remote_cookie, csrf=claim['csrf'])
+        assert status == 200 and unpaired['unpaired'] and 'Max-Age=0' in revoked_headers['Set-Cookie']
+        assert not m.CONTROL_AUTH.check(remote_cookie.split('=', 1)[1]) and not m.CONTROL_AUTH.push_tokens()
+        assert m.CONTROL_AUTH.check(cookie.split('=', 1)[1])
     finally:
         server.shutdown()
         server.server_close()
