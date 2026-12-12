@@ -57,7 +57,7 @@
  // Keep the IME/composer stationary until the chooser handles the click.
  // Moving focus on pointerdown can hide the keyboard before pointerup, making
  // an otherwise valid attachment tap miss its original button.
- for(const pickerButton of [attach,fileAttach])pickerButton.addEventListener('pointerdown',event=>{if(!pickerButton.disabled&&event.isPrimary!==false&&event.button===0)event.preventDefault();});
+ for(const pickerButton of [attach,fileAttach,send])pickerButton.addEventListener('pointerdown',event=>{if(!pickerButton.disabled&&event.isPrimary!==false&&event.button===0)event.preventDefault();});
  fileInput.type='file';fileInput.accept='image/png,image/jpeg,image/webp,image/gif';fileInput.multiple=true;fileInput.hidden=true;fileInput.setAttribute('aria-label','Chọn ảnh đính kèm');
  input.placeholder='Nhắn cho Codex…';input.setAttribute('aria-label','Tin nhắn gửi Codex');input.rows=1;send.type='submit';send.setAttribute('aria-label','Gửi tin nhắn');send.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';stop.setAttribute('aria-label','Dừng lượt');stop.innerHTML='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';composer.append(fileInput,uploadInput,attachmentPreview,input,attach,fileAttach,send,stop);
  function imageData(file){
