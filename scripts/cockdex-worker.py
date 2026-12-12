@@ -8,13 +8,14 @@ from pathlib import Path
 import secrets
 import sys
 import threading
+import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 from app_paths import integration_data
 from worker_gateway import (GatewayError, GatewayHTTP, WorkerGateway, WorkerRelayTransport,
                             call_gateway, identifier, parse_json, private_json, read_json_file,
-                            verify_executor_evidence)
+                            verify_executor_evidence, PROTOCOL)
 
 
 def output(value):
@@ -85,6 +86,7 @@ def serve(args):
             pass
         finally:
             stop.set()
+            gateway.begin_shutdown()
             server.server_close()
             if 'runner' in locals():
                 runner.join(timeout=30)
@@ -204,6 +206,32 @@ def revoke(args):
                         credential=admin['credential']))
 
 
+def lifecycle(args, shutdown=False):
+    admin = supervisor(state_directory(args.state_dir))
+    if type(admin.get('pid')) is not int or admin['pid'] <= 0 or not isinstance(admin.get('owner_id'), str):
+        raise GatewayError('gateway_lifecycle_unavailable_use_foreground_ctrl_c', 409)
+    owner = {'protocol': PROTOCOL, 'pid': admin['pid'], 'owner_id': identifier(admin['owner_id'])}
+    status = call_gateway(admin, '/v1/admin/status', credential=admin['credential'], timeout=3)
+    if any(status.get(key) != value for key, value in owner.items()) or status.get('lifecycle_protocol') != 1:
+        raise GatewayError('gateway_owner_mismatch', 409)
+    if not shutdown:
+        output({key: status[key] for key in ('protocol', 'pid', 'owner_id', 'lifecycle_protocol',
+            'state', 'ready', 'accepting_events', 'in_flight_dispatches') if key in status})
+        return
+    result = call_gateway(admin, '/v1/admin/shutdown', body=owner, credential=admin['credential'], timeout=3)
+    if result.get('shutdown_accepted') is not True or any(result.get(key) != value for key, value in owner.items()):
+        raise GatewayError('gateway_shutdown_receipt_mismatch', 409)
+    # Read-only OS liveness. Reused/access-denied PID stays unverified; no
+    # process signalling, descriptor deletion or replacement gateway occurs.
+    from desktop_relay import process_alive
+    deadline = time.monotonic() + args.wait_seconds
+    while process_alive(owner['pid']) and time.monotonic() < deadline:
+        time.sleep(.1)
+    verified = not process_alive(owner['pid'])
+    output({**owner, 'shutdown_accepted': True, 'process_exit_verified': verified,
+            'state': 'exited' if verified else 'shutdown_accepted_exit_unverified'})
+
+
 def reconcile(args):
     admin = supervisor(state_directory(args.state_dir))
     event = read_json_file(args.event_file)
@@ -261,6 +289,9 @@ def main(argv=None):
     parser.add_argument('--codex-home', help='Supervisor session evidence root (default CODEX_HOME or ~/.codex)')
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('serve', help='Start opt-in local gateway; does not launch/restart Desktop')
+    commands.add_parser('status', help='Supervisor: read exact gateway identity/readiness without native work')
+    shutdown = commands.add_parser('shutdown', help='Supervisor: stop admission and gracefully drain this exact gateway; never signals a process')
+    shutdown.add_argument('--wait-seconds', type=float, default=5, help='Bounded OS-exit observation, 0 to 30 seconds')
     extraction = commands.add_parser('capture', help='Supervisor: extract real thread.started from saved codex exec JSONL and match its rollout')
     extraction.add_argument('--exec-jsonl', required=True)
     extraction.add_argument('--thread-started-file', required=True)
@@ -287,8 +318,11 @@ def main(argv=None):
         command.add_argument('--event-file', required=True)
         command.add_argument('--receipt-file')
     args = parser.parse_args(argv)
+    if args.command == 'shutdown' and not 0 <= args.wait_seconds <= 30:
+        parser.error('--wait-seconds must be between 0 and 30')
     try:
         {'serve': serve, 'capture': capture, 'register': register, 'revoke': revoke, 'reconcile': reconcile, 'prepare': prepare,
+         'status': lambda value: lifecycle(value), 'shutdown': lambda value: lifecycle(value, True),
          'send': lambda value: worker_call(value, True),
          'receipt': lambda value: worker_call(value, False)}[args.command](args)
         return 0

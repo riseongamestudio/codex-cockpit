@@ -37,6 +37,14 @@ public final class PairingRouteInstrumentation extends Instrumentation {
     private static boolean same(Object left, Object right) { return left == null ? right == null : left.equals(right); }
 
     @Override public void onStart() {
+        if(arguments!=null && "true".equals(arguments.getString("uiux_perf_qa"))) {
+            new UiuxPerfFixture(this).run();
+            return;
+        }
+        if(arguments!=null && "true".equals(arguments.getString("live_pc_nsd_qa"))) {
+            new LivePcNsdFixture(this).run();
+            return;
+        }
         if(arguments!=null && "true".equals(arguments.getString("native_camera_qa"))) {
             new CameraCaptureFixture(this).run();
             return;

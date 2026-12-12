@@ -8,9 +8,9 @@ const accounts=[
  {key:'d',account:'Delta',workspace:'Studio two',plan:'TEAM',registered:true,weekly_percentage:100,hourly_percentage:0,speed_tps:18,auth_checked_at:now-20,auth_error:false,meta_stale:true},
  {key:'private',account:'Removed',registered:false,weekly_percentage:100,hourly_percentage:100},
 ];
-function setup(saved){
+function setup(saved,width=1280){
  const dom=new JSDOM('<input id="search"><section id="accounts-workspace"><div id="accounts-table" class="account-table"></div><p class="accounts-caption">Quota note</p></section>',{url:'http://127.0.0.1:8765/',runScripts:'outside-only'}),w=dom.window;
- w.settings=structuredClone(settings);w.localStorage.setItem('codex-monitor',JSON.stringify(settings));if(saved)w.localStorage.setItem('codex-monitor-accounts',saved);w.eval(code);
+ w.matchMedia=()=>({matches:width<=760});w.settings=structuredClone(settings);w.localStorage.setItem('codex-monitor',JSON.stringify(settings));if(saved)w.localStorage.setItem('codex-monitor-accounts',saved);w.eval(code);
  const data={now,accounts:structuredClone(accounts)},render=()=>w.renderAccounts(data);
  const active=()=>w.document.querySelector('#accounts-table [data-account-key]:not([hidden])')?.parentElement;
  const order=()=>[...active().children].map(row=>row.dataset.accountKey);
@@ -19,6 +19,15 @@ function setup(saved){
  return{dom,w,data,render,order,change,view};
 }
 function changes(w,fn){const obs=new w.MutationObserver(()=>{});obs.observe(w.document.body,{subtree:true,attributes:true,childList:true,characterData:true});fn();const records=obs.takeRecords();obs.disconnect();return records;}
+for(const width of [360,411]){
+ const {dom,w,render,view}=setup(undefined,width);
+ try{
+  render();assert.equal(w.document.getElementById('accounts-table').dataset.accountView,'list','Unsaved phone layout exposes all fields without table scrolling');
+  const row=w.document.querySelector('.account-item[data-account-key="a"]');assert(row);assert(row.querySelector('.account-hourly'));assert(row.querySelector('.account-weekly'));assert(row.querySelector('.auth-pill'));assert(row.querySelector('.quota-hourly'),'Responsive layout retains semantic quota track');
+  w.matchMedia=()=>({matches:false});render();assert.equal(w.document.getElementById('accounts-table').dataset.accountView,'list','Resize does not reset current layout');
+  view('table');const saved=w.localStorage.getItem('codex-monitor-accounts'),restored=setup(saved,width);try{restored.render();assert.equal(restored.w.document.getElementById('accounts-table').dataset.accountView,'table','Explicit table preference wins over mobile default');}finally{restored.dom.window.close();}
+ }finally{dom.window.close();}
+}
 {
  const {dom,w,data,render,order,change,view}=setup();
  try{

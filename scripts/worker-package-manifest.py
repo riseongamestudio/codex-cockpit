@@ -33,8 +33,10 @@ def main():
              'source_files': [entry(root / name, name) for name in SOURCES],
              'runtime_dependencies': {name: importlib.metadata.version(name) for name in
                  ('attrs', 'jsonschema', 'jsonschema-specifications', 'referencing', 'rpds-py')},
-             'runtime_evidence': {'active_main_delivery': 'See worker-active-live-pilot.json; independent from packaging smoke.',
-                                  'idle_wake': 'NOT_RUN'}}
+             'runtime_evidence': {
+                 'active_main_delivery': 'Measured with Windows0.1.22; see worker-runbook.md. Not a per-build certification.',
+                 'idle_wake': 'Measured after Main final with Windows0.1.22; see worker-runbook.md. Not a per-build certification.',
+                 'gateway_lifecycle': 'Windows0.1.23 frozen status/shutdown tested separately from native event delivery; verify exact artifact hash.'}}
     args.output.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
     print(json.dumps({'manifest': str(args.output), 'artifact_sha256': value['artifact']['sha256']}))
 

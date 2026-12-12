@@ -75,7 +75,9 @@ Windows ZIP kèm CLI độc lập `CockdexWorker.exe` để worker báo kết qu
 CLI không tự khởi động cùng Windows hay mở/restart Codex. Các lệnh
 `capture/register/prepare/send/receipt/reconcile` và quyền supervisor nằm trong
 [hướng dẫn worker](docs/worker-gateway-cli.md); hash artifact/source được ghi trong
-`worker-package-manifest.json`. Active pilot đã qua; idle wake chưa được đo.
+`worker-package-manifest.json`. Active delivery, idle wake và gateway restart giữ
+cùng WAL đã được đo riêng; xem [runbook worker](docs/worker-runbook.md) để biết
+phạm vi phiên bản, mốc thời gian và cách giữ biên nhận.
 
 Source: `.build-env/Scripts/python.exe app/main.py`; backend: thêm `--backend --port 8765`. Tests Python nằm trong `tests/`; UI: `npm ci`, `npm test`. Android: xem [android/README.md](android/README.md), khóa ký giữ ngoài repository.
 

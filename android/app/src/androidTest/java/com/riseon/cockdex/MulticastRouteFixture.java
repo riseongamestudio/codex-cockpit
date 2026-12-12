@@ -71,8 +71,15 @@ final class MulticastRouteFixture {
             String current=canonical.getString("server_url","");
             canonicalCookie=CookieManager.getInstance().getCookie(current);
             stage("cookie_provider_ready");
-            NetworkInterface network=NetworkInterface.getByName("eth0");
-            check(network!=null && network.isUp() && network.supportsMulticast(),"Emulator eth0 has no multicast capability");
+            android.net.ConnectivityManager connectivity=(android.net.ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            NetworkInterface network=null;
+            for(android.net.Network candidate:connectivity.getAllNetworks()){
+                android.net.NetworkCapabilities caps=connectivity.getNetworkCapabilities(candidate);android.net.LinkProperties links=connectivity.getLinkProperties(candidate);
+                if(caps!=null&&links!=null&&caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)){
+                    network=NetworkInterface.getByName(links.getInterfaceName());break;
+                }
+            }
+            check(network!=null && network.isUp() && network.supportsMulticast(),"No active Wi-Fi multicast interface for the NSD fixture");
             for(java.util.Enumeration<InetAddress> all=network.getInetAddresses();all.hasMoreElements();) {
                 InetAddress value=all.nextElement();if(value instanceof java.net.Inet4Address)host=value.getHostAddress();
             }

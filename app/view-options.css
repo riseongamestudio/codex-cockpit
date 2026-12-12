@@ -2,24 +2,24 @@
 .view-options.view-options{display:flex;align-items:center;flex-wrap:nowrap;gap:8px;min-width:0;max-width:100%;margin:0 0 16px;font-size:11px;color:var(--muted)}
 .view-options.view-options>label{display:flex;align-items:center;gap:7px;flex:none;min-width:0;margin:0;font-size:11px}
 .view-options>label>span{display:none}
-.view-options.view-options select{width:auto;max-width:190px;min-width:0;min-height:34px;height:34px;padding:6px 27px 6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;text-overflow:ellipsis}
-.view-options.view-options>button{display:flex;align-items:center;justify-content:center;gap:7px;flex:none;height:34px;min-height:34px;margin:0;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;white-space:nowrap}
+.view-options.view-options select{width:auto;max-width:190px;min-width:0;min-height:34px;height:34px;padding:6px 27px 6px 10px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--panel);color:var(--text);font:inherit;text-overflow:ellipsis}
+.view-options.view-options>button{display:flex;align-items:center;justify-content:center;gap:7px;flex:none;height:34px;min-height:34px;margin:0;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--panel);color:var(--text);font:inherit;white-space:nowrap}
 .view-options.view-options>.view-options-direction{width:34px;padding:4px;font-size:17px}
 .view-options-filter svg{width:15px;height:15px}
 .view-options-badge{display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 3px;border-radius:4px;background:var(--selected);font-size:9px}
 .view-options-count{margin-left:auto;font-size:10px;white-space:nowrap;color:var(--muted)}
-.view-options-panel{position:fixed;inset:auto;width:min(400px,calc(100vw - 24px));max-height:calc(var(--app-height,100dvh) - 24px);margin:0;padding:18px;border:1px solid #424242;border-radius:14px;background:#242424;color:var(--text);box-shadow:0 16px 50px #0006;overflow:auto;overscroll-behavior:contain}
-.view-options-panel::backdrop{background:#0006}
-.view-options-heading{position:sticky;top:0;z-index:1;background:#242424;display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:14px}
+.view-options-panel{position:fixed;inset:auto;width:min(400px,calc(100vw - 24px));max-height:calc(var(--app-height,100dvh) - 24px);margin:0;padding:18px;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--raised);color:var(--text);box-shadow:0 16px 50px var(--shadow-color);overflow:auto;overscroll-behavior:contain}
+.view-options-panel::backdrop{background:var(--shadow-color)}
+.view-options-heading{position:sticky;top:0;z-index:1;background:var(--raised);display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:14px}
 .view-options-heading h2{margin:0;font-size:14px;font-weight:550}
-.view-options-close{width:30px;min-height:30px;padding:2px;border:0;border-radius:7px;font-size:22px;line-height:1;color:#aaa;background:transparent}
+.view-options-close{width:30px;min-height:30px;padding:2px;border:0;border-radius:7px;font-size:22px;line-height:1;color:var(--muted);background:transparent}
 .view-options-fields{display:grid;gap:13px;min-width:0}
 .view-options-fields>label,.view-options-display>label{display:grid!important;grid-template-columns:1fr!important;gap:6px!important;min-width:0;margin:0!important;font-size:11px!important;color:var(--muted)}
 .view-options-fields>.search{position:relative}
-.view-options-panel select{display:block;width:100%;max-width:none;min-height:36px;padding:8px 10px;border:1px solid #414141;border-radius:8px;background:#2b2b2b;color:var(--text);font:inherit;font-size:12px}
+.view-options-panel select{display:block;width:100%;max-width:none;min-height:36px;padding:8px 10px;border:1px solid var(--border-strong);border-radius:var(--radius-control);background:var(--surface);color:var(--text);font:inherit;font-size:12px}
 .view-options-fields>details{min-width:0}
-.view-options-display:empty{display:none}.view-options-display:not(:empty){display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;gap:12px;margin-bottom:17px;padding-bottom:17px;border-bottom:1px solid #363636}
-.view-options-display>.view-options-direction{width:auto;min-width:36px;min-height:36px;margin:0;padding:6px 10px;border:1px solid #414141;border-radius:8px;font-size:17px}
+.view-options-display:empty{display:none}.view-options-display:not(:empty){display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;gap:12px;margin-bottom:17px;padding-bottom:17px;border-bottom:1px solid var(--border)}
+.view-options-display>.view-options-direction{width:auto;min-width:36px;min-height:36px;margin:0;padding:6px 10px;border:1px solid var(--border-strong);border-radius:var(--radius-control);font-size:17px}
 .view-options-panel .accounts-filter-fields{padding:0;grid-template-columns:minmax(0,1fr)}
 .view-options-panel .accounts-clear-filters{margin-top:2px}
 .view-options-panel .chat-filters{border:0;background:none;padding:0;margin:0}
@@ -33,7 +33,7 @@
  .view-options.view-options select{width:100%;max-width:none;height:36px;min-height:36px;padding:7px 21px 7px 9px;font-size:12px}
  .view-options.view-options>.view-options-filter{height:36px;min-height:36px;padding:7px 9px}
  .view-options-count{display:none!important}
- .view-options-panel{top:auto!important;left:0!important;right:0;bottom:0;width:100%;max-width:none;max-height:calc(100dvh - max(28px,env(safe-area-inset-top)));padding:19px 19px max(20px,env(safe-area-inset-bottom));border:1px solid #424242;border-bottom:0;border-radius:18px 18px 0 0}
+ .view-options-panel{top:auto!important;left:0!important;right:0;bottom:0;width:100%;max-width:none;max-height:calc(100dvh - max(28px,env(safe-area-inset-top)));padding:19px 19px max(20px,env(safe-area-inset-bottom));border:1px solid var(--border-strong);border-bottom:0;border-radius:18px 18px 0 0}
  .view-options-heading{margin-bottom:19px}.view-options-heading h2{font-size:15px}
  .view-options-panel select{min-height:40px;font-size:16px}.view-options-fields{gap:15px}.view-options-panel .accounts-filter-fields{gap:15px}
 }

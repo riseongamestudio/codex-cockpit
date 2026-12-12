@@ -1,6 +1,18 @@
 # Worker pilot — 2026-12-12
 
-**Checkpoint mới: owner đã được nạp; active pilot PASS, idle wake NOT_RUN.** Các phần
+**Checkpoint mới: active pilot PASS, idle wake PASS, packaged gateway restart PASS.**
+Runbook vận hành cuối: [worker-runbook.md](worker-runbook.md). Idle case có final
+14:49:01.455Z, preflight idle14:49:25.366Z, task mới14:49:25.819Z, output đúng
+event14:49:25.838Z; Main xác nhận processing14:51:29.807Z. Không nudge/timer hay
+user input xen vào. Processing acknowledgment tới sau cửa sổ60giây ban đầu,
+không được báo là phản hồi trong60giây. Gateway đóng/mở với cùng WAL bằng
+installed CLI, kiểm chứng14:59:27.949Z: cả hai receipt accepted giữ nguyên,
+mỗi event vẫn chỉ một native output; không restart Desktop.
+
+Evidence: `work/worker-active-live-pilot.json`, `work/worker-idle-live-pilot.json`,
+`work/worker-gateway-packaged-restart-runtime.json`. Không fault-inject uncertainty
+trên Main. Lệnh/NOT_READY dưới đây là kế hoạch và checkpoint lịch sử, không phải
+hướng dẫn chạy lại pilot hay cấp quyền restart mới. Các phần
 activation/NOT_READY bên dưới là kế hoạch và snapshot lịch sử, không còn là mô
 tả owner hiện tại và không được dùng để restart thêm. Root xác nhận lần reload
 phối hợp đã mở main PID `77068`, Relay `28552`, engine `85768`, epoch có tiền tố
@@ -38,15 +50,16 @@ event thật ở checkpoint trước. Sau đó root đã đo active case thành 
 - Main xác nhận rõ đã quan sát và xử lý; gửi lại cùng UUID/nội dung trả cùng
   accepted receipt, native typed history chỉ có một output đúng event.
 - Bằng chứng: `work/worker-active-live-pilot.json`. Không replay event uncertain.
-- Idle wake chưa chạy; active PASS không thay thế phép đo idle độc lập.
+- Idle wake sau đó được đo độc lập và PASS theo evidence ghi ở đầu tài liệu;
+  active PASS riêng lẻ không thay thế phép đo đó.
 
-Windows package kế tiếp kèm `CockdexWorker.exe` và
+Installed Windows0.1.22 đã kèm `CockdexWorker.exe` và
 `worker-package-manifest.json`; lệnh này dùng cùng parser mà không cần Python
 ngoài. Chỉ `serve` rõ ràng mới mở gateway; không autostart hay bootstrap Desktop.
 Phần lệnh checkout dưới đây vẫn dành cho coordinator, còn cú pháp bản cài đặt
 ở [worker-gateway-cli.md](worker-gateway-cli.md).
 
-## Lệnh hiện tại để root phối hợp, chưa thực thi
+## Lệnh điều phối đã duyệt trước pilot (tham khảo lịch sử)
 
 Các lệnh sau chỉ là chuẩn bị. Supervisor giữ credential riêng tư, không đưa
 descriptor owner/supervisor hay nội dung `credentials.json` vào chat.

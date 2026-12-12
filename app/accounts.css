@@ -4,8 +4,8 @@
 .accounts-view-options button{min-height:29px;padding:5px 11px;border:0;border-radius:6px;font-size:11px;color:var(--muted)}
 .accounts-view-options button[aria-pressed=true]{background:var(--selected);color:var(--text)}
 .accounts-option{display:flex;align-items:center;gap:7px;font-size:11px}
-.accounts-option select{min-height:34px;padding:6px 25px 6px 9px;border:1px solid var(--border);border-radius:8px;background:var(--panel);font-size:11px}
-.accounts-direction{width:34px;min-height:34px;padding:4px;border:1px solid var(--border);border-radius:8px;font-size:17px;color:var(--text)}
+.accounts-option select{min-height:34px;padding:6px 25px 6px 9px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--panel);font-size:11px}
+.accounts-direction{width:34px;min-height:34px;padding:4px;border:1px solid var(--border);border-radius:var(--radius-control);font-size:17px;color:var(--text)}
 .accounts-option:has(#accounts-density){margin-left:auto}
 .accounts-result-count{color:var(--muted);font-size:10px;white-space:nowrap}
 .accounts-filters{margin:0 0 18px;font-size:11px;color:var(--muted)}
@@ -16,8 +16,8 @@
 .accounts-filter-count{display:inline-grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:5px;background:var(--selected);font-size:10px;color:var(--text)}
 .accounts-filter-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));align-items:end;gap:12px;padding:12px 0 3px}
 .accounts-filter-fields>label{display:grid;gap:6px;min-width:0;font-size:10px}
-.accounts-filter-fields select{min-width:0;width:100%;min-height:35px;padding:7px 9px;border:1px solid var(--border);border-radius:8px;background:var(--panel);font-size:11px;text-overflow:ellipsis}
-.accounts-clear-filters{justify-self:start;min-height:35px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;font-size:11px}
+.accounts-filter-fields select{min-width:0;width:100%;min-height:35px;padding:7px 9px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--panel);font-size:11px;text-overflow:ellipsis}
+.accounts-clear-filters{justify-self:start;min-height:35px;padding:7px 10px;border:1px solid var(--border);border-radius:var(--radius-control);font-size:11px}
 .accounts-workspace .account-table[data-account-view=list],.accounts-workspace .account-table[data-account-view=cards]{border:0;background:transparent;box-shadow:none;overflow:visible}
 .accounts-items{display:grid;gap:11px}
 .account-item{display:grid;grid-template-columns:minmax(180px,2fr) repeat(2,minmax(105px,1fr)) minmax(90px,.8fr) minmax(100px,1fr);align-items:center;gap:18px;padding:17px 19px;background:var(--panel);border:1px solid var(--border);border-radius:11px;min-width:0}

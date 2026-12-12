@@ -1,4 +1,9 @@
-# CLI worker-event gateway candidate
+# CLI worker-event gateway
+
+For installed invocation, lifecycle and measured results, start with
+[worker-runbook.md](worker-runbook.md). Active delivery, idle wake and the
+packaged gateway's same-WAL restart have separate live evidence on2026-12-12;
+the detailed commands and receipt contract below remain unchanged.
 
 This is an opt-in Cockdex source gateway, not an automatically deployed callback
 service. It does not start or restart Codex Desktop, create a Desktop chat, or
@@ -26,7 +31,8 @@ Windows packaging now builds the standalone console `CockdexWorker.exe` beside
 `Cockdex.exe`, with `worker-package-manifest.json`. It contains the same CLI
 parser/runtime and needs no external Python installation. It does not autostart
 the gateway, install a service/task, activate Desktop, or grant a Desktop caller
-identity. This packaging candidate is not a claim of a published release.
+identity. The measured installed Windows0.1.22 CLI hash is recorded in the
+runbook; an installed artifact does not by itself establish a published release.
 
 From an installed/extracted Windows directory, the executable replaces the
 checkout Python+script prefix in every command below:
@@ -103,8 +109,9 @@ exactly one `thread.started`, checks the real executor rollout, and refuses
 conflicting/ambiguous evidence. The pipeline pattern and parser are tested with
 synthetic executor output. A genuine active-Main pilot subsequently passed with
 exact observed worker identity, a native tool-output item and Main's explicit
-observed/processed acknowledgment; see live evidence below. Idle wake remains
-unmeasured. The command example is not a claim that every pilot gate passed.
+observed/processed acknowledgment; see live evidence below. A separate later
+idle-wake measurement also passed. The command example is not a claim that
+every host/version or every failure-injection case passed a live pilot.
 
 Enroll that worker into one exact existing, loaded, non-agent Desktop chat:
 
@@ -187,6 +194,23 @@ The privileged supervisor can revoke a registration:
 Revocation prevents new events and dispatch of queued events. It cannot recall
 an event already written to the native owner.
 
+Supervisor lifecycle commands in0.1.23:
+
+```powershell
+.\CockdexWorker.exe --state-dir C:\Work\PrivateGateway status
+.\CockdexWorker.exe --state-dir C:\Work\PrivateGateway shutdown --wait-seconds 5
+```
+
+Both require the private supervisor descriptor. Status is identity/readiness
+metadata only and does no native work. Shutdown binds protocol/PID/per-instance
+owner ID, blocks new admissions, preserves queued WAL entries and waits for
+in-flight native attempts before clean exit. Workers cannot invoke these APIs.
+The output distinguishes `shutdown_accepted:true` from
+`process_exit_verified:true`; exit code0 alone is admission, not proof of exit.
+The client never signals processes or deletes descriptors. If exit is unverified,
+wait/inspect before replacing the owner. Older0.1.22 descriptors explicitly report
+lifecycle unsupported; stop that original foreground gateway with Ctrl+C instead.
+
 ## Receipts and recovery
 
 The receipt's `state` is one of:
@@ -260,8 +284,22 @@ those isolated tests. The separate live measurement below has a narrower scope.
 and processing. Sending the same immutable event UUID again returned the same
 accepted receipt; exact typed native history contained one matching output.
 No uncertain native replay was performed. This establishes active handoff and
-Main processing for this event. Idle-after-final wake is **NOT_RUN**, and no
-claim of every host/version or Desktop notification behavior follows from it.
+Main processing for this event. It is independent of the later idle-wake case,
+and no claim of every host/version or Desktop notification behavior follows.
+
+The separate `work/worker-idle-live-pilot.json` records event
+`e53babb1-1870-40ba-b09c-b82ecb4023c4`: actual Main final14:49:01.455Z, idle
+preflight14:49:25.366Z, new native task14:49:25.819Z and one matching output
+14:49:25.838Z. No bridge nudge, timer or intervening user input was recorded.
+Main explicitly acknowledged processing at14:51:29.807Z; that acknowledgment
+arrived after the initial60-second observation, not within it. The native wake
+and later observed processing together passed the idle case.
+
+`work/worker-gateway-packaged-restart-runtime.json` records the installed CLI's
+gateway-only restart with the same WAL at14:59:27.949Z. Both accepted receipts
+remained identical and each event still had one native output. Desktop was not
+restarted; no live native-uncertainty fault was injected. See the runbook for
+graceful restart, revoke and retention instructions.
 
 The standalone frozen packaging smoke uses only local fixture `capture` and
 `prepare` commands plus `--help`. It tests `completed`, `blocked`, and `failed`,
@@ -285,6 +323,7 @@ real `thread.started`, saved a real rollout with `source=exec` and
 same durable evidence paths. No tool ran, no real model service was contacted,
 no Desktop target was registered and no message was delivered to Main.
 Evidence: `work/worker-cli-capture-runtime.py` and `.json` (PASS).
-This closes the CLI parser/installed-executor check, not the live Desktop or
-idle-after-final pilot. The previously staged source ZIP is immutable and
-remains a candidate; its earlier verification section describes its creation.
+That isolated run closes the CLI parser/installed-executor check; the later
+named live evidence independently establishes active delivery and idle wake.
+The previously staged source ZIP is immutable and remains a historical
+candidate; its earlier verification section describes its creation.

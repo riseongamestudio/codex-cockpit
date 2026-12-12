@@ -21,6 +21,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.ImageView;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -44,6 +45,7 @@ final class InlineImageGallery {
     private final ThreadPoolExecutor io=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new LinkedBlockingQueue<>(220),new ThreadPoolExecutor.DiscardPolicy());
     private final ThreadPoolExecutor metadataIo=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,new LinkedBlockingQueue<>(1),new ThreadPoolExecutor.AbortPolicy());
     private static final int PAGE_SIZE=60;
+    private static final int SURFACE=Color.rgb(32,33,36),RAISED=Color.rgb(39,41,45),TEXT=Color.rgb(240,241,243),MUTED=Color.rgb(173,177,186),BORDER=Color.rgb(61,65,72);
     private final Set<Uri> selected=new LinkedHashSet<>();
     private LinearLayout panel;
     private GridLayout grid;
@@ -65,30 +67,34 @@ final class InlineImageGallery {
     private android.window.OnBackInvokedCallback galleryBack;
     private String lastCloseReason="none";
     private static final class Photo {
-        final Uri uri;final FrameLayout cell;final ImageView image;final TextView mark;int pixels;
+        final Uri uri;final FrameLayout cell;final ImageView image;final ImageView mark;int pixels;
         volatile boolean wanted;boolean loading,loaded;
-        Photo(Uri u,FrameLayout c,ImageView i,TextView m,int p){uri=u;cell=c;image=i;mark=m;pixels=p;}
+        Photo(Uri u,FrameLayout c,ImageView i,ImageView m,int p){uri=u;cell=c;image=i;mark=m;pixels=p;}
     }
     InlineImageGallery(Activity a,FrameLayout parent,WebView page,Runnable capture){activity=a;root=parent;web=page;takePhoto=capture;}
     boolean isOpen(){return panel!=null;}
     private int dp(int value){return Math.round(value*activity.getResources().getDisplayMetrics().density);}
-    private Button button(String text,Runnable action){Button b=new Button(activity);b.setText(text);b.setAllCaps(false);b.setTextColor(Color.WHITE);b.setOnClickListener(v->action.run());return b;}
+    private android.graphics.drawable.GradientDrawable shape(int color,int radius){android.graphics.drawable.GradientDrawable value=new android.graphics.drawable.GradientDrawable();value.setColor(color);value.setCornerRadius(dp(radius));return value;}
+    private android.graphics.drawable.Drawable feedback(android.graphics.drawable.Drawable normal,int radius){return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(55,173,177,186)),normal,shape(Color.WHITE,radius));}
+    private ImageButton iconButton(GalleryIconDrawable.Kind icon,String label,Runnable action){ImageButton b=new ImageButton(activity);b.setImageDrawable(new GalleryIconDrawable(icon,TEXT));b.setContentDescription(label);b.setPadding(dp(10),dp(10),dp(10),dp(10));b.setBackground(feedback(shape(Color.TRANSPARENT,22),22));b.setOnClickListener(v->action.run());return b;}
+    private Button addButton(){Button b=new Button(activity);b.setText("Thêm");b.setAllCaps(false);b.setTextSize(14);b.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));b.setMinWidth(dp(76));b.setMinimumWidth(dp(76));b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));b.setPadding(dp(16),0,dp(16),0);b.setStateListAnimator(null);b.setTextColor(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_enabled},new int[]{}},new int[]{SURFACE,MUTED}));android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();states.addState(new int[]{android.R.attr.state_enabled},shape(TEXT,22));states.addState(new int[]{},shape(RAISED,22));b.setBackground(feedback(states,22));b.setOnClickListener(v->finish());return b;}
     void show(int keyboardHeight,Result result){
         close(false);callback=result;selected.clear();
         InputMethodManager input=(InputMethodManager)activity.getSystemService(Activity.INPUT_METHOD_SERVICE);
         input.hideSoftInputFromWindow(web.getWindowToken(),0);
         requestedKeyboardHeight=keyboardHeight;
         int height=panelHeight();
-        panel=new LinearLayout(activity);panel.setOrientation(LinearLayout.VERTICAL);panel.setBackgroundColor(Color.rgb(32,32,32));
+        panel=new LinearLayout(activity);panel.setOrientation(LinearLayout.VERTICAL);panel.setBackgroundColor(SURFACE);
         panel.setFocusableInTouchMode(true);
         panel.setOnKeyListener((view,key,event)->{if(key==android.view.KeyEvent.KEYCODE_BACK){if(event.getAction()==android.view.KeyEvent.ACTION_UP)close(true);return true;}return false;});
         lastCloseReason="open";
-        LinearLayout bar=new LinearLayout(activity);bar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title=new TextView(activity);title.setText("Ảnh");title.setTextSize(18);title.setTextColor(Color.WHITE);bar.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        done=button("Thêm",()->finish());done.setEnabled(false);bar.addView(done);
-        Button access=button("⋯",()->{});access.setContentDescription("Tùy chọn ảnh");access.setOnClickListener(v->{android.widget.PopupMenu menu=new android.widget.PopupMenu(activity,access);menu.getMenu().add("Quyền truy cập ảnh");menu.setOnMenuItemClickListener(item->{requestAccess();return true;});menu.show();});bar.addView(access);
-        bar.addView(button("×",()->close(true)));panel.addView(bar,new LinearLayout.LayoutParams(-1,dp(48)));
-        status=new TextView(activity);status.setTextColor(Color.LTGRAY);status.setPadding(dp(12),dp(4),dp(12),dp(4));panel.addView(status);
+        LinearLayout bar=new LinearLayout(activity);bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(dp(16),dp(8),dp(8),dp(8));
+        TextView title=new TextView(activity);title.setText("Ảnh");title.setTextSize(17);title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));title.setTextColor(TEXT);bar.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        done=addButton();done.setEnabled(false);bar.addView(done,new LinearLayout.LayoutParams(-2,dp(44)));
+        ImageButton access=iconButton(GalleryIconDrawable.Kind.MORE,"Tùy chọn ảnh",()->{});access.setOnClickListener(v->{android.widget.PopupMenu menu=new android.widget.PopupMenu(activity,access);menu.getMenu().add("Quyền truy cập ảnh");menu.setOnMenuItemClickListener(item->{requestAccess();return true;});menu.show();});bar.addView(access,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        bar.addView(iconButton(GalleryIconDrawable.Kind.CLOSE,"Đóng bộ chọn ảnh",()->close(true)),new LinearLayout.LayoutParams(dp(44),dp(44)));panel.addView(bar,new LinearLayout.LayoutParams(-1,dp(60)));
+        View divider=new View(activity);divider.setBackgroundColor(BORDER);panel.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
+        status=new TextView(activity);status.setTextSize(13);status.setTextColor(MUTED);status.setPadding(dp(16),dp(6),dp(16),dp(6));panel.addView(status);
         photoScroll=new ScrollView(activity);grid=new GridLayout(activity);grid.setColumnCount(3);photoScroll.addView(grid);panel.addView(photoScroll,new LinearLayout.LayoutParams(-1,0,1));
         grid.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->loadVisiblePhotos());
         photoScroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->loadVisiblePhotos());
@@ -160,9 +166,9 @@ final class InlineImageGallery {
     private int cellWidth(){return Math.max(1,(root.getWidth()-root.getPaddingLeft()-root.getPaddingRight()-dp(8))/3);}
     private void resizeCells(){int width=cellWidth();if(cameraCell!=null){GridLayout.LayoutParams c=(GridLayout.LayoutParams)cameraCell.getLayoutParams();if(c.width!=width){c.width=c.height=width;cameraCell.setLayoutParams(c);}}for(Photo photo:photos){GridLayout.LayoutParams layout=(GridLayout.LayoutParams)photo.cell.getLayoutParams();if(layout.width!=width){layout.width=layout.height=width;photo.cell.setLayoutParams(layout);photo.pixels=Math.min(768,width);photo.image.setImageDrawable(null);photo.loaded=false;}}}
     private void addCameraCell(){
-        cameraCell=new FrameLayout(activity);cameraCell.setBackgroundColor(Color.rgb(48,48,48));int width=cellWidth();GridLayout.LayoutParams layout=new GridLayout.LayoutParams();layout.width=layout.height=width;layout.setMargins(dp(1),dp(1),dp(1),dp(1));
-        ImageView icon=new ImageView(activity);icon.setImageResource(android.R.drawable.ic_menu_camera);icon.setColorFilter(Color.LTGRAY);FrameLayout.LayoutParams imageLayout=new FrameLayout.LayoutParams(dp(44),dp(44),Gravity.CENTER);imageLayout.bottomMargin=dp(15);cameraCell.addView(icon,imageLayout);
-        TextView label=new TextView(activity);label.setText("Chụp ảnh");label.setTextColor(Color.WHITE);label.setGravity(Gravity.CENTER);FrameLayout.LayoutParams textLayout=new FrameLayout.LayoutParams(-1,dp(30),Gravity.BOTTOM);textLayout.bottomMargin=dp(12);cameraCell.addView(label,textLayout);
+        cameraCell=new FrameLayout(activity);cameraCell.setBackground(feedback(shape(RAISED,0),0));int width=cellWidth();GridLayout.LayoutParams layout=new GridLayout.LayoutParams();layout.width=layout.height=width;layout.setMargins(dp(1),dp(1),dp(1),dp(1));
+        ImageView icon=new ImageView(activity);icon.setImageDrawable(new GalleryIconDrawable(GalleryIconDrawable.Kind.CAMERA,TEXT));FrameLayout.LayoutParams imageLayout=new FrameLayout.LayoutParams(dp(28),dp(28),Gravity.CENTER);imageLayout.bottomMargin=dp(12);cameraCell.addView(icon,imageLayout);
+        TextView label=new TextView(activity);label.setText("Chụp ảnh");label.setTextSize(13);label.setTextColor(TEXT);label.setGravity(Gravity.CENTER);FrameLayout.LayoutParams textLayout=new FrameLayout.LayoutParams(-1,dp(24),Gravity.CENTER);textLayout.topMargin=dp(52);cameraCell.addView(label,textLayout);
         cameraCell.setContentDescription("Chụp ảnh");cameraCell.setFocusable(true);cameraCell.setOnClickListener(v->takePhoto.run());grid.addView(cameraCell,0,layout);
     }
     void addCaptured(Uri uri){if(!isOpen()||!knownPhotos.add(uri))return;addPhoto(uri,generation);Photo photo=photos.remove(photos.size()-1);grid.removeView(photo.cell);grid.addView(photo.cell,Math.min(1,grid.getChildCount()));photos.add(0,photo);selected.add(uri);photo.mark.setVisibility(View.VISIBLE);photo.cell.setSelected(true);done.setEnabled(true);done.setText("Thêm ("+selected.size()+")");status.setVisibility(View.GONE);grid.post(this::loadVisiblePhotos);}
@@ -170,7 +176,7 @@ final class InlineImageGallery {
         FrameLayout cell=new FrameLayout(activity);int width=cellWidth();
         GridLayout.LayoutParams layout=new GridLayout.LayoutParams();layout.width=width;layout.height=width;layout.setMargins(dp(1),dp(1),dp(1),dp(1));
         ImageView image=new ImageView(activity);image.setScaleType(ImageView.ScaleType.CENTER_CROP);image.setBackgroundColor(Color.rgb(55,55,55));cell.addView(image,new FrameLayout.LayoutParams(-1,-1));
-        TextView mark=new TextView(activity);mark.setText("✓");mark.setTextColor(Color.WHITE);mark.setTextSize(24);mark.setBackgroundColor(Color.rgb(8,107,114));mark.setGravity(Gravity.CENTER);mark.setVisibility(View.GONE);cell.addView(mark,new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.TOP|Gravity.RIGHT));
+        ImageView mark=new ImageView(activity);mark.setImageDrawable(new GalleryIconDrawable(GalleryIconDrawable.Kind.CHECK,SURFACE));mark.setPadding(dp(4),dp(4),dp(4),dp(4));mark.setBackground(shape(TEXT,14));mark.setVisibility(View.GONE);FrameLayout.LayoutParams markLayout=new FrameLayout.LayoutParams(dp(28),dp(28),Gravity.TOP|Gravity.RIGHT);markLayout.setMargins(dp(6),dp(6),dp(6),dp(6));cell.addView(mark,markLayout);
         cell.setContentDescription("Chọn ảnh");cell.setOnClickListener(v->{
             if(selected.contains(uri)){selected.remove(uri);mark.setVisibility(View.GONE);cell.setSelected(false);}else{selected.add(uri);mark.setVisibility(View.VISIBLE);cell.setSelected(true);}
             done.setEnabled(!selected.isEmpty());done.setText(selected.isEmpty()?"Thêm":"Thêm ("+selected.size()+")");

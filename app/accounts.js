@@ -3,7 +3,10 @@
  'use strict';
  const host=document.getElementById('accounts-table'),workspace=document.getElementById('accounts-workspace');
  if(!host||!workspace)return;
- const storageKey='codex-monitor-accounts',emptyFilters={account:'',workspace:'',plan:'',auth:'',quota:''},defaults={view:'table',density:'normal',sort:'name',direction:'asc'};
+ // Per-quota tooltips already explain availability. A permanent paragraph is
+ // redundant and can be clipped when the responsive cards grow.
+ workspace.querySelector('.accounts-caption')?.remove();
+ const storageKey='codex-monitor-accounts',emptyFilters={account:'',workspace:'',plan:'',auth:'',quota:''},defaults={view:window.matchMedia?.('(max-width:760px)').matches?'list':'table',density:'normal',sort:'name',direction:'asc'};
  let preferences={...defaults,filters:{...emptyFilters}},lastData=null,lastQuery='';
  try{const saved=JSON.parse(localStorage.getItem(storageKey)||'{}');for(const [key,allowed]of Object.entries({view:['table','list','cards'],density:['compact','normal','relaxed'],sort:['name','hourly','weekly','auth'],direction:['asc','desc']}))if(allowed.includes(saved?.[key]))preferences[key]=saved[key];for(const key of ['account','workspace','plan'])if(typeof saved?.filters?.[key]==='string'&&saved.filters[key].length<=1024)preferences.filters[key]=saved.filters[key];for(const[key,allowed]of Object.entries({auth:['','ok','error','unknown'],quota:['','available','hourly-empty','weekly-empty','unknown','stale']}))if(allowed.includes(saved?.filters?.[key]))preferences.filters[key]=saved.filters[key];}catch{}
  const rows=new Map(),cards=new Map(),collator=new Intl.Collator('vi',{numeric:true,sensitivity:'base'});

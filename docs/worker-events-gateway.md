@@ -2,10 +2,13 @@
 
 Architecture and module review on 2026-12-12. No worker, message, model invocation,
 configuration change, or Desktop restart was performed during this review.
+Later coordinated active, idle-wake and same-WAL packaged-gateway-restart pilots
+passed; see [the operational runbook](worker-runbook.md) and its exact evidence
+timestamps. The design/isolated checks below do not stand in for those pilots.
 
 ## Existing standalone MCP boundary
 
-The installed Codex CLI is 0.160.0. Its public help supports independent
+The CLI inspected for the original design was0.160.0. Its public help supports independent
 `codex exec --json --output-last-message <path>` and
 `codex exec resume <exact-worker-UUID> <prompt>`. An exec process ends after its
 final response; a persisted session can be resumed later. Neither fact proves a
@@ -174,8 +177,12 @@ payload, capabilities, concurrent claims, restart recovery, no retry after
 uncertainty, native-history reconciliation and revocation using temporary
 databases and no live transport.
 
-The actual worker gateway and Relay adapter are separate integration work.
-The existing human-message Relay endpoint cannot satisfy this contract.
+The actual CLI gateway is implemented in `app/worker_gateway.py` and
+`scripts/cockdex-worker.py`, packaged as `CockdexWorker.exe`; the separate
+worker-only Relay adapter is `app/worker_relay.py`. The existing human-message
+Relay endpoint cannot satisfy this contract and is not used for worker events.
+Public CLI kinds are deliberately `completed`, `blocked`, and `failed`; the
+store's additional `progress`/`question` variants are not public CLI commands.
 
 ## Actual bundled-engine isolated runtime proof
 
@@ -193,6 +200,10 @@ envelopes as `functionCallOutput` items under `cockdex.worker_event`. A fresh
 isolated app-server read both outputs after the fixture server was stopped,
 proving persistence. All fixture processes and the temporary home were removed.
 
-This establishes the actual installed engine's public protocol behavior. It
-does not yet establish a live gateway-to-existing-Desktop-Main delivery or
-prove that a real idle Main continued its work after receiving such an event.
+This isolated run establishes the engine's public protocol behavior only.
+Subsequent live active/idle measurements and gateway-only restart preservation
+are recorded separately in `work/worker-active-live-pilot.json`,
+`work/worker-idle-live-pilot.json` and
+`work/worker-gateway-packaged-restart-runtime.json`. Their observed behavior is
+scoped to the reviewed bundled0.177.1 engine in Desktop26.1209.2770, not every
+future version. No live uncertainty fault was injected into Main.

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import threading
 import uuid
 from urllib.parse import urlsplit
 
@@ -141,8 +142,25 @@ class WorkerGateway:
     def __init__(self, store, relay, codex_home, registry_path):
         self.store, self.relay = store, relay
         self.codex_home, self.registry_path = Path(codex_home), Path(registry_path)
+        self.lifecycle = threading.Condition()
+        self.draining = False
+        self.in_flight = 0
+
+    def begin_shutdown(self):
+        with self.lifecycle:
+            self.draining = True
+
+    def wait_dispatches(self):
+        with self.lifecycle:
+            self.lifecycle.wait_for(lambda: self.in_flight == 0)
+
+    def _accepting(self):
+        if self.draining:
+            raise GatewayError('gateway_draining', 503)
 
     def register(self, body):
+        with self.lifecycle:
+            self._accepting()
         required = {'thread_started_file', 'worker_rollout_file', 'main_thread_id', 'name',
                     'registration_id', 'credential'}
         if not isinstance(body, dict) or set(body) != required:
@@ -160,8 +178,10 @@ class WorkerGateway:
             raise GatewayError('desktop_target_unverified', 409)
         # The privileged supervisor approves this exact recipient here. Neither
         # worker-submitted events nor bearer credentials can change the binding.
-        value = self.store.register_worker(worker, main, body['name'],
-                                           registration_id=body['registration_id'], credential=body['credential'])
+        with self.lifecycle:
+            self._accepting()
+            value = self.store.register_worker(worker, main, body['name'],
+                                               registration_id=body['registration_id'], credential=body['credential'])
         return dict(value, protocol=PROTOCOL, gateway_registry=str(self.registry_path.absolute()),
                     executor_launch_metadata=evidence['executor_launch_metadata'])
 
@@ -173,12 +193,26 @@ class WorkerGateway:
             raise GatewayError('invalid_event_kind')
         if not isinstance(body['text'], str) or not body['text'].strip() or len(body['text']) > MAX_TEXT:
             raise GatewayError('invalid_event_text')
-        receipt = self.store.enqueue(registration, credential, event_id, body['kind'], body['text'])
+        with self.lifecycle:
+            self._accepting()
+            receipt = self.store.enqueue(registration, credential, event_id, body['kind'], body['text'])
         if receipt.get('state') == 'queued':
             self.dispatch(event_id)
         return self.store.receipt(registration, credential, event_id)
 
     def dispatch(self, event_id):
+        with self.lifecycle:
+            if self.draining:
+                return False
+            self.in_flight += 1
+        try:
+            return self._dispatch(event_id)
+        finally:
+            with self.lifecycle:
+                self.in_flight -= 1
+                self.lifecycle.notify_all()
+
+    def _dispatch(self, event_id):
         try:
             features = self.relay.features()
         except Exception:
@@ -308,11 +342,36 @@ class GatewayHTTP(ThreadingHTTPServer):
     def __init__(self, gateway):
         self.gateway = gateway
         self.admin_token = secrets.token_hex(32)
+        self.owner_id = str(uuid.uuid4())
+        self.shutdown_started = False
         super().__init__(('127.0.0.1', 0), GatewayHandler)
         self.origin = 'http://127.0.0.1:' + str(self.server_address[1])
 
     def descriptor(self):
-        return {'protocol': PROTOCOL, 'url': self.origin, 'pid': os.getpid()}
+        return {'protocol': PROTOCOL, 'url': self.origin, 'pid': os.getpid(), 'owner_id': self.owner_id}
+
+    def status(self):
+        with self.gateway.lifecycle:
+            return {'protocol': PROTOCOL, 'pid': os.getpid(), 'owner_id': self.owner_id,
+                    'lifecycle_protocol': 1, 'state': 'draining' if self.gateway.draining else 'listening',
+                    'ready': not self.gateway.draining, 'accepting_events': not self.gateway.draining,
+                    'in_flight_dispatches': self.gateway.in_flight}
+
+    def request_shutdown(self, body):
+        expected = {'protocol': PROTOCOL, 'pid': os.getpid(), 'owner_id': self.owner_id}
+        if (not isinstance(body, dict) or set(body) != set(expected)
+                or type(body.get('protocol')) is not int or type(body.get('pid')) is not int
+                or body != expected):
+            raise GatewayError('gateway_owner_mismatch', 409)
+        with self.gateway.lifecycle:
+            self.gateway.begin_shutdown()
+            if not self.shutdown_started:
+                self.shutdown_started = True
+                def finish():
+                    self.gateway.wait_dispatches()
+                    self.shutdown()
+                threading.Thread(target=finish, daemon=True, name='worker-gateway-graceful-shutdown').start()
+        return {**expected, 'shutdown_accepted': True, 'process_exit_verified': False, 'state': 'draining'}
 
 
 class GatewayHandler(BaseHTTPRequestHandler):
@@ -373,10 +432,15 @@ class GatewayHandler(BaseHTTPRequestHandler):
     def _handle(self):
         try:
             self._guard()
-            if self.command == 'POST' and self.path.startswith('/v1/admin/'):
+            if self.command == 'GET' and self.path == '/v1/admin/status':
+                self._admin()
+                value = self.server.status()
+            elif self.command == 'POST' and self.path.startswith('/v1/admin/'):
                 self._admin()
                 body = self._body()
-                if self.path == '/v1/admin/register':
+                if self.path == '/v1/admin/shutdown':
+                    value = self.server.request_shutdown(body)
+                elif self.path == '/v1/admin/register':
                     value = self.server.gateway.register(body)
                 elif self.path == '/v1/admin/revoke' and isinstance(body, dict) and set(body) == {'registration_id'}:
                     self.server.gateway.store.revoke_worker(identifier(body['registration_id']))
@@ -415,7 +479,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
     do_POST = _handle
 
 
-def call_gateway(descriptor, path, *, body=None, registration=None, credential=None):
+def call_gateway(descriptor, path, *, body=None, registration=None, credential=None, timeout=25):
     if not isinstance(descriptor, dict) or descriptor.get('protocol') != PROTOCOL:
         raise GatewayError('gateway_protocol_mismatch', 409)
     try:
@@ -431,7 +495,7 @@ def call_gateway(descriptor, path, *, body=None, registration=None, credential=N
     headers = {'Authorization': 'Bearer ' + credential, 'Content-Type': 'application/json'}
     if registration is not None:
         headers['X-Cockdex-Registration'] = identifier(registration)
-    connection = http.client.HTTPConnection('127.0.0.1', url.port, timeout=25)
+    connection = http.client.HTTPConnection('127.0.0.1', url.port, timeout=timeout)
     try:
         connection.request('POST' if body is not None else 'GET', path,
                            canonical_json(body) if body is not None else None, headers)

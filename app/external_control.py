@@ -93,7 +93,7 @@ class ExternalControl:
         if self._is_agent(item):
             value = {'thread_id': thread_id, 'source': 'subagent', 'transport': 'desktop-agent-parent',
                      'can_send': False, 'can_respond': False, 'can_interrupt': False, 'can_send_images': False,
-                     'can_upload_files': False, 'target_agent_id': thread_id}
+                     'can_upload_files': False, 'can_request_agent_interrupt': False, 'target_agent_id': thread_id}
             try:
                 _, parent_id, parent = self._agent_parent(thread_id)
                 features = self.relay.features()
@@ -103,6 +103,7 @@ class ExternalControl:
                 value.update(parent_thread_id=parent_id, parent_title=parent.get('title', ''),
                              can_send=ready, can_send_images=ready and features.get('image_input') is True,
                              can_upload_files=ready and callable(self.attachment_preparer),
+                             can_request_agent_interrupt=ready,
                              reason='Yêu cầu được gửi tới chat cha để chuyển cho agent' if ready else
                              'Chat cha chưa có kết nối gửi tin gốc; yêu cầu chưa được gửi.')
             except (ControlError, RelayError) as error:
@@ -297,9 +298,17 @@ class ExternalControl:
                 raise ControlError(capabilities.get('reason') or 'Chưa có kết nối điều khiển', 409)
             native_interrupt_epoch = None
             agent_parent = None
+            if 'agent_operation' in body and transport != 'desktop-agent-parent':
+                raise ControlError('Thao tác agent phải đi qua chat cha đã xác minh.', 409)
             if transport == 'desktop-agent-parent':
                 if action != 'send':
                     raise ControlError('Agent chưa hỗ trợ dừng trực tiếp từ Cockdex.', 409)
+                agent_operation = body.get('agent_operation', 'message')
+                if not isinstance(agent_operation, str) or agent_operation not in {'message', 'interrupt'}:
+                    raise ControlError('Thao tác yêu cầu cho agent không hợp lệ.', 400)
+                if agent_operation == 'interrupt' and (body.get('text') not in (None, '')
+                        or body.get('images') or body.get('attachments')):
+                    raise ControlError('Yêu cầu dừng agent không nhận nội dung hoặc tệp bổ sung.', 400)
                 child, parent_id, parent = self._agent_parent(thread_id)
                 if (parent_id != capabilities.get('parent_thread_id')
                         or body.get('expected_parent_thread_id') != parent_id
@@ -315,6 +324,8 @@ class ExternalControl:
                     raise ControlError(str(error), error.status) from None
                 if features.get('alive') is not True or features.get('human_messages') is not True:
                     raise ControlError('Chat cha chưa có kết nối gửi tin gốc; yêu cầu chưa được gửi.', 409)
+                if agent_operation == 'interrupt' and capabilities.get('can_request_agent_interrupt') is not True:
+                    raise ControlError('Chat cha chưa sẵn sàng nhận yêu cầu dừng agent.', 409)
                 images = _input_images(body.get('images'))
                 if images and (capabilities.get('can_send_images') is not True or features.get('image_input') is not True):
                     raise ControlError('Chat cha chưa có kết nối nhận ảnh gốc.', 409)
@@ -329,7 +340,9 @@ class ExternalControl:
                             or prepared.get('attachments') != body.get('attachments')):
                         raise ControlError('Không xác minh được tệp của agent đích.', 409)
                 user_text = prepared.get('text', '')
-                if user_text != '' or not images:
+                if agent_operation == 'interrupt':
+                    user_text = ''
+                if agent_operation == 'message' and (user_text != '' or not images):
                     user_text = text(user_text)
                 # File resolution must not race a change of authoritative parent.
                 fresh_child, fresh_parent_id, _ = self._agent_parent(thread_id)
@@ -341,8 +354,16 @@ class ExternalControl:
                             'Hãy dùng công cụ phối hợp của chính chat này để chuyển yêu cầu tới đúng agent. '
                             'Đây là yêu cầu chuyển tiếp minh bạch, không phải tin đã được giao trực tiếp cho agent.\n'
                             'Nội dung người dùng (giữ nguyên):\n' + user_text)
+                if agent_operation == 'interrupt':
+                    envelope = ('Yêu cầu dừng agent của người dùng gửi qua Cockdex tới chat cha.\n'
+                                f'Agent đích: {thread_id}\nĐường dẫn agent: {agent_path}\n'
+                                'Hãy kiểm tra đúng agent này thuộc phạm vi phối hợp hiện tại, rồi dùng công cụ '
+                                'dừng agent được hỗ trợ của chính chat này (interrupt_agent nếu có). '
+                                'Giữ nguyên mọi bước duyệt bắt buộc; không dừng chat cha, agent khác hoặc tiến trình khác.\n'
+                                'Cockdex chỉ chuyển yêu cầu tới chat cha; chưa có thao tác dừng native nào được thực hiện '
+                                'và chưa xác nhận agent đã dừng. Báo kết quả thực tế sau khi công cụ trả về.')
                 text(envelope)  # Validate the complete native input before recording any operation.
-                agent_parent = (parent_id, envelope, images)
+                agent_parent = (parent_id, envelope, images, agent_operation)
             if transport == 'desktop-native':
                 if action not in {'send', 'interrupt'}:
                     raise ControlError('Kênh Desktop chưa hỗ trợ thao tác này.', 409)
@@ -421,13 +442,15 @@ class ExternalControl:
                 elif transport == 'desktop':
                     result = self.desktop.send(thread_id, body.get('text'), operation)
                 elif transport == 'desktop-agent-parent':
-                    parent_id, envelope, images = agent_parent
+                    parent_id, envelope, images, agent_operation = agent_parent
                     native = (self.relay.send_message(parent_id, envelope, operation, images)
                               if images else self.relay.send_message(parent_id, envelope, operation))
                     if native.get('accepted') is not True or native.get('thread_id') != parent_id:
                         raise ControlError('Chưa xác nhận được chat cha đã nhận yêu cầu; không gửi lại tự động.', 504)
                     result = {'accepted': True, 'transport': 'desktop-agent-parent', 'parent_thread_id': parent_id,
                               'target_agent_id': thread_id, 'operation_id': operation}
+                    if agent_operation == 'interrupt':
+                        result.update(agent_operation='interrupt', parent_admission_only=True)
                 elif transport == 'desktop-native':
                     if action == 'interrupt':
                         result = self.relay.interrupt(thread_id, operation, epoch=native_interrupt_epoch)

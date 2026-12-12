@@ -61,7 +61,7 @@ final class CameraCaptureFixture {
             if(open){GridLayout grid=(GridLayout)field(gallery,"grid");View camera=(View)field(gallery,"cameraCell");
                 state.put("grid_count",grid.getChildCount()).put("camera",point(camera)).put("camera_at_index_zero",grid.getChildAt(0)==camera);
                 Set<?> selected=(Set<?>)field(gallery,"selected");state.put("selected_count",selected.size()).put("done",point((View)field(gallery,"done")));
-                if(grid.getChildCount()>1){View cell=grid.getChildAt(1);TextView mark=(TextView)((android.widget.FrameLayout)cell).getChildAt(1);state.put("first_photo_selected",cell.isSelected()).put("first_photo_mark_visible",mark.getVisibility()==View.VISIBLE);}
+                if(grid.getChildCount()>1){View cell=grid.getChildAt(1);View mark=((android.widget.FrameLayout)cell).getChildAt(1);state.put("first_photo_selected",cell.isSelected()).put("first_photo_mark_visible",mark.getVisibility()==View.VISIBLE);}
             }
         }catch(Exception error){throw new RuntimeException(error);}});return state;
     }

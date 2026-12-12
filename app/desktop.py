@@ -75,23 +75,32 @@ class NativeFolderPicker:
             try:
                 handle = user.GetClipboardData(15)  # CF_HDROP copied files, not arbitrary text paths.
                 if handle:
-                    for index in range(min(8, shell.DragQueryFileW(handle, 0xffffffff, None, 0))):
+                    for index in range(shell.DragQueryFileW(handle, 0xffffffff, None, 0)):
                         length = shell.DragQueryFileW(handle, index, None, 0)
                         if not 0 < length < 32768:
-                            continue
+                            raise RuntimeError('Không đọc được đầy đủ đường dẫn tệp dán.')
                         buffer = ctypes.create_unicode_buffer(length + 1)
                         shell.DragQueryFileW(handle, index, buffer, length + 1)
                         paths.append(Path(buffer.value))
             finally:
                 user.CloseClipboard()
             rows = []
+            total = 0
+            limit = 20 * 1024 * 1024
             for path in paths:
                 if not path.is_file():
-                    continue
-                if path.stat().st_size > 20 * 1024 * 1024:
-                    raise RuntimeError('Tệp dán vượt quá 20 MiB: ' + path.name)
+                    raise RuntimeError('Chỉ dán tệp đang tồn tại; không hỗ trợ thư mục: ' + path.name)
+                if path.stat().st_size > limit - total:
+                    raise RuntimeError('Tổng tệp dán vượt quá 20 MiB; chưa thêm tệp nào.')
+                # Bound the actual read too: a file may grow after stat(). The
+                # complete batch is returned once, never a silently shortened prefix.
+                with path.open('rb') as stream:
+                    raw = stream.read(limit - total + 1)
+                if len(raw) > limit - total:
+                    raise RuntimeError('Tổng tệp dán vượt quá 20 MiB; chưa thêm tệp nào.')
+                total += len(raw)
                 rows.append({'name': path.name, 'type': mimetypes.guess_type(path.name)[0] or 'application/octet-stream',
-                             'data': base64.b64encode(path.read_bytes()).decode('ascii')})
+                             'data': base64.b64encode(raw).decode('ascii')})
             return rows
         finally:
             self._lock.release()

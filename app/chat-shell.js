@@ -53,7 +53,8 @@
  const updatesDialog=document.createElement('dialog');updatesDialog.id='shell-settings-dialog';updatesDialog.className='shell-settings-dialog';updatesDialog.setAttribute('aria-labelledby','shell-settings-title');
  const updatesHead=document.createElement('div');updatesHead.className='settings-heading';
  const updatesTitle=document.createElement('h2');updatesTitle.id='shell-settings-title';updatesTitle.textContent='Cài đặt';
- const updatesClose=document.createElement('button');updatesClose.type='button';updatesClose.className='shell-icon';updatesClose.textContent='×';updatesClose.setAttribute('aria-label','Đóng cài đặt');
+ const closeIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+ const updatesClose=document.createElement('button');updatesClose.type='button';updatesClose.className='shell-icon';updatesClose.innerHTML=closeIcon;updatesClose.setAttribute('aria-label','Đóng cài đặt');updatesDialog.tabIndex=-1;
  updatesHead.append(updatesTitle,updatesClose);
  const updatesProduct=document.createElement('p');updatesProduct.className='settings-product';updatesProduct.textContent='Cockdex';
  const updatesVersion=document.createElement('p');updatesVersion.className='settings-version';
@@ -80,7 +81,7 @@
  const agentDialog=document.createElement('dialog');agentDialog.id='shell-agents-dialog';agentDialog.className='shell-settings-dialog shell-agents-dialog';agentDialog.setAttribute('aria-labelledby','shell-agents-title');
  const agentHead=document.createElement('div');agentHead.className='settings-heading';
  const agentTitle=document.createElement('h2');agentTitle.id='shell-agents-title';agentTitle.textContent='Trạng thái hội thoại';
- const agentClose=document.createElement('button');agentClose.type='button';agentClose.className='shell-icon';agentClose.textContent='×';agentClose.setAttribute('aria-label','Đóng trạng thái hội thoại');agentHead.append(agentTitle,agentClose);
+ const agentClose=document.createElement('button');agentClose.type='button';agentClose.className='shell-icon';agentClose.innerHTML=closeIcon;agentClose.setAttribute('aria-label','Đóng trạng thái hội thoại');agentDialog.tabIndex=-1;agentHead.append(agentTitle,agentClose);
  const agentStatus=document.createElement('p');agentStatus.className='settings-note';agentStatus.setAttribute('role','status');
  const agentList=document.createElement('div');agentList.className='shell-agent-list';
  const agentRetry=document.createElement('button');agentRetry.type='button';agentRetry.className='settings-check';agentRetry.textContent='Làm mới';
@@ -160,7 +161,7 @@
   const child=agentMetadata.get(selection),parent=agentState?.parent||(child?.parent_id?{id:child.parent_id,title:agentMetadata.get(child.parent_id)?.title}:null);
   setHidden(agentContext,!visible||!validAgentId(parent?.id));agentParent.onclick=()=>{if(validAgentId(parent?.id))choose(parent.id);};setAttribute(agentParent,'title',parent?.title||'Về phiên cha');
   setText(agentContextText,child?agentLabel(child)+' · '+(agentLabels[child.status]||agentLabels.unknown):'Phiên agent');
-  setText(agentStatus,agentError?'Chưa tải được danh sách agent. '+agentError:agentBusy&&!agentState?'Đang tải agent…':agentState?.agents.length?(agentState.truncated?'Đang hiển thị một phần danh sách agent.':'Chọn agent để mở hội thoại.'):agentState?'Chưa có agent trong phiên này.':'Đang tải agent…');
+  setText(agentStatus,agentError?'Chưa tải được danh sách agent. '+agentError:agentBusy&&!agentState?'Đang tải agent…':agentState?.agents.length?(agentState.truncated?'Đang hiển thị một phần danh sách agent.':'Chọn agent để mở hội thoại.'):agentState?'Chưa có agent trong phiên này.':'Đang tải agent…');agentStatus.classList.toggle('is-error',!!agentError);
   setHidden(agentRetry,false);agentRetry.disabled=agentBusy;setAttribute(agentList,'aria-busy',String(agentBusy));
   const ordered=orderedAgentRows();for(const control of [agentView,agentSort,agentDensity,agentFilter,agentPanelSort,agentPanelDirection]){const key=control.key;if(control.select.value!==agentPreferences[key])control.select.value=agentPreferences[key];}if(agentSearch.value!==agentPreferences.search)agentSearch.value=agentPreferences.search;
   setAttribute(agentList,'data-agent-view',agentPreferences.view);setAttribute(agentList,'data-agent-density',agentPreferences.density);setText(agentDirection,agentPreferences.direction==='asc'?'↑':'↓');setAttribute(agentDirection,'aria-label',agentPreferences.direction==='asc'?'Tăng dần':'Giảm dần');setAttribute(agentDirection,'title',agentDirection.getAttribute('aria-label'));const clearDisabled=!agentPreferences.status&&!agentPreferences.search;if(agentClear.disabled!==clearDisabled)agentClear.disabled=clearDisabled;agentViewOptions?.setFilterCount(Number(!!agentPreferences.status)+Number(!!agentPreferences.search));setText(agentResultCount,ordered.matches.size===ordered.total?String(ordered.total):ordered.matches.size+' / '+ordered.total);setAttribute(agentResultCount,'title','Agent khớp bộ lọc / tổng số; các phiên cha cần thiết được giữ làm ngữ cảnh.');
@@ -193,12 +194,12 @@
   }catch(error){if(generation===agentGeneration&&id===agentThread)agentError=error.name==='AbortError'?'Phản hồi quá lâu.':error.message;}
   finally{clearTimeout(timeout);if(generation===agentGeneration&&id===agentThread){agentBusy=false;agentAbort=null;renderAgents();if(!document.hidden)agentTimer=setTimeout(loadAgents,5000);}}
  }
- function openThreadTools(key){if(navigation?.defer(()=>openThreadTools(key)))return;if(navigation&&!navigation.openLayer('agents'))return;actionReturn=statusButton;if(!agentDialog.open){if(agentDialog.showModal)agentDialog.showModal();else agentDialog.setAttribute('open','');}selectActionTab(key);renderAgents();if(key==='agents'&&!agentBusy)loadAgents();agentClose.focus({preventScroll:true});}
+ function openThreadTools(key){if(navigation?.defer(()=>openThreadTools(key)))return;if(navigation&&!navigation.openLayer('agents'))return;actionReturn=statusButton;if(!agentDialog.open){if(agentDialog.showModal)agentDialog.showModal();else agentDialog.setAttribute('open','');}selectActionTab(key);renderAgents();if(key==='agents'&&!agentBusy)loadAgents();agentDialog.focus({preventScroll:true});}
  statusButton.onclick=()=>openThreadTools('info');
  function closeAgents(){if(agentDialog.close)agentDialog.close();else agentDialog.removeAttribute('open');navigation?.closeLayer('agents');setAttribute(statusButton,'aria-expanded','false');actionReturn.focus({preventScroll:true});}
  agentClose.onclick=closeAgents;agentRetry.onclick=loadAgents;agentDialog.addEventListener('cancel',event=>{event.preventDefault();closeAgents();});agentDialog.addEventListener('close',()=>{navigation?.closeLayer('agents');setAttribute(statusButton,'aria-expanded','false');});agentDialog.addEventListener('click',event=>{if(event.target===agentDialog)closeAgents();});
  document.addEventListener('visibilitychange',()=>{clearTimeout(agentTimer);if(!document.hidden)loadAgents();});
- const unpair=document.createElement('button');unpair.type='button';unpair.className='settings-check';unpair.textContent='Hủy ghép nối với PC';unpair.hidden=true;
+ const unpair=document.createElement('button');unpair.type='button';unpair.className='settings-check settings-unpair';unpair.textContent='Hủy ghép nối với PC';unpair.hidden=true;
  const unpairStatus=document.createElement('p');unpairStatus.className='settings-note';unpairStatus.setAttribute('role','status');
  if(androidPlatform)updatesDialog.append(unpair,unpairStatus);
  unpair.onclick=async()=>{
@@ -386,7 +387,7 @@
  }
  function initialUpdates(){if(!updatesStarted){updatesStarted=true;checkUpdates();}}
  window.addEventListener('cockdex-update-required',()=>{if(!updatesDialog.open)updatesButton.click();updatesStatus.scrollIntoView?.({block:'nearest'});checkUpdates();});
- updatesButton.onclick=()=>{if(navigation?.defer(()=>updatesButton.click()))return;if(navigation&&!navigation.openLayer('settings'))return;updatesReturn=document.activeElement;closeMobileDrawer();renderUpdates();if(updatesDialog.showModal)updatesDialog.showModal();else updatesDialog.setAttribute('open','');updatesClose.focus({preventScroll:true});initialUpdates();loadPet();loadDesktop();loadNotifications();
+ updatesButton.onclick=()=>{if(navigation?.defer(()=>updatesButton.click()))return;if(navigation&&!navigation.openLayer('settings'))return;updatesReturn=document.activeElement;closeMobileDrawer();renderUpdates();if(updatesDialog.showModal)updatesDialog.showModal();else updatesDialog.setAttribute('open','');updatesDialog.focus({preventScroll:true});initialUpdates();loadPet();loadDesktop();loadNotifications();
   if(androidPlatform)window.monitorControl?.connectionStatus?.().then(state=>setHidden(unpair,state.local||!state.authenticated)).catch(()=>setHidden(unpair,true));
  };
  function closeSettings(){if(updatesDialog.close)updatesDialog.close();else updatesDialog.removeAttribute('open');navigation?.closeLayer('settings');if(updatesReturn?.isConnected&&!updatesReturn.closest('[inert]'))updatesReturn.focus({preventScroll:true});else by('sidebar-open').focus({preventScroll:true});}

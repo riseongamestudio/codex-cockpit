@@ -5,6 +5,7 @@ from array import array
 import base64
 import sys
 import copy
+import codecs
 from collections import deque, OrderedDict
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
@@ -274,6 +275,163 @@ def clean_tool_headers(text):
     return "\n".join(lines[begin:]) if begin else text
 
 
+def oversized_tool_output_header(prefix):
+    """Project only a canonical, validated JSON header before its output value.
+
+    Never search body text for IDs or parse/decode image data. Reordered fields,
+    unknown keys, duplicate keys and a header beyond 16 KiB fail closed.
+    """
+    try:
+        source = codecs.getincrementaldecoder('utf-8')('strict').decode(prefix[:16384], final=False)
+        decoder = json.JSONDecoder()
+        position = 0
+        def whitespace():
+            nonlocal position
+            while position < len(source) and source[position] in ' \t\r\n': position += 1
+        def token(expected):
+            nonlocal position
+            whitespace()
+            if not source.startswith(expected, position): raise ValueError('Unexpected header token')
+            position += len(expected)
+        def value():
+            nonlocal position
+            whitespace(); result, position = decoder.raw_decode(source, position); return result
+        root, payload = {}, {}
+        token('{')
+        while True:
+            key = value(); token(':')
+            if key == 'payload':
+                if root.get('type') != 'response_item' or not isinstance(root.get('timestamp'), str): return None
+                token('{')
+                while True:
+                    child = value(); token(':')
+                    if child == 'output':
+                        whitespace()
+                        if (payload.get('type') not in {'function_call_output', 'custom_tool_call_output'}
+                                or not isinstance(payload.get('call_id'), str) or not 1 <= len(payload['call_id']) <= 160
+                                or position >= len(source) or source[position] not in '[{\"'):
+                            return None
+                        return {'timestamp': root['timestamp'], 'type': 'response_item',
+                                '_output_offset': len(source[:position].encode('utf-8')),
+                                'payload': {'type': payload['type'], 'call_id': payload['call_id'],
+                                            'output': '(Kết quả quá lớn; nội dung đã được bỏ qua an toàn.)'}}
+                    if child not in {'type', 'id', 'call_id'} or child in payload: return None
+                    payload[child] = value()
+                    if not isinstance(payload[child], str): return None
+                    token(',')
+            if key not in {'timestamp', 'ordinal', 'type'} or key in root: return None
+            root[key] = value()
+            if key == 'ordinal' and type(root[key]) is not int: return None
+            if key != 'ordinal' and not isinstance(root[key], str): return None
+            token(',')
+    except (ValueError, TypeError, UnicodeError, RecursionError, IndexError):
+        return None
+
+
+def validate_oversized_tool_output(stream, begin, end, header):
+    """Validate an opaque JSON value and canonical metadata trailer in chunks.
+
+    No string value/key is stored or interpreted. The original output bytes are
+    never decoded as base64; metadata after output is forbidden, including a
+    second call_id. Only the known Desktop passthrough/root metadata objects
+    may follow output. Malformed/overdeep values fail closed.
+    """
+    position = stream.tell()
+    try:
+        stream.seek(begin + header['_output_offset'])
+        remaining = end - begin - header['_output_offset']
+        stack = []
+        mode, escape, unicode_left, atom = '', False, 0, ''
+        root_started, root_done, trailer = False, False, ''
+        decoder = codecs.getincrementaldecoder('utf-8')('strict')
+        def completed():
+            nonlocal root_done
+            if stack:
+                stack[-1][1] = 'comma'
+            else:
+                root_done = True
+        while remaining:
+            chunk = stream.read(min(65536, remaining))
+            if not chunk: return False
+            remaining -= len(chunk)
+            text = decoder.decode(chunk, final=remaining == 0)
+            for char in text:
+                reprocess = True
+                while reprocess:
+                    reprocess = False
+                    if root_done:
+                        trailer += char
+                        if len(trailer) > 16384: return False
+                        continue
+                    if mode == 'string':
+                        if unicode_left:
+                            if char not in '0123456789abcdefABCDEF': return False
+                            unicode_left -= 1; continue
+                        if escape:
+                            escape = False
+                            if char == 'u': unicode_left = 4
+                            elif char not in '"\\/bfnrt': return False
+                            continue
+                        if char == '\\': escape = True
+                        elif char == '"':
+                            mode = ''
+                            if stack and stack[-1][1] == 'key_string': stack[-1][1] = 'colon'
+                            else: completed()
+                        elif ord(char) < 32: return False
+                        continue
+                    if mode == 'atom':
+                        if char in ',]} \t\r\n':
+                            if atom not in ('true', 'false', 'null') and not re.fullmatch(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?', atom): return False
+                            mode, atom = '', ''; completed(); reprocess = True; continue
+                        atom += char
+                        if len(atom) > 128: return False
+                        continue
+                    if char in ' \t\r\n': continue
+                    state = stack[-1][1] if stack else 'value'
+                    kind = stack[-1][0] if stack else None
+                    if state in ('key', 'first_key'):
+                        if char == '}' and state == 'first_key': stack.pop(); completed()
+                        elif char == '"': stack[-1][1] = 'key_string'; mode = 'string'
+                        else: return False
+                    elif state == 'colon':
+                        if char != ':': return False
+                        stack[-1][1] = 'value'
+                    elif state == 'comma':
+                        if char == ',': stack[-1][1] = 'key' if kind == 'object' else 'value'
+                        elif char == ('}' if kind == 'object' else ']'): stack.pop(); completed()
+                        else: return False
+                    elif state in ('value', 'first_value'):
+                        if char == ']' and state == 'first_value': stack.pop(); completed(); continue
+                        if not stack:
+                            if root_started: return False
+                            root_started = True
+                        if char == '{': stack.append(['object', 'first_key'])
+                        elif char == '[': stack.append(['array', 'first_value'])
+                        elif char == '"': mode = 'string'
+                        elif char in '-0123456789tfn': mode, atom = 'atom', char
+                        else: return False
+                        if len(stack) > 64: return False
+                    else: return False
+        if not (root_started and root_done and not stack and not mode): return False
+        def unique(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result: raise ValueError('Duplicate terminal trailer key')
+                result[key] = value
+            return result
+        tail = json.loads('{"payload":{"output":null' + trailer, object_pairs_hook=unique,
+                          parse_constant=lambda value: (_ for _ in ()).throw(ValueError('Non-JSON constant')))
+        return (set(tail) <= {'payload', 'metadata'} and isinstance(tail.get('payload'), dict)
+                and set(tail['payload']) <= {'output', 'internal_chat_message_metadata_passthrough'}
+                and all(isinstance(value, dict) for key, value in tail.items() if key == 'metadata')
+                and all(isinstance(value, dict) for key, value in tail['payload'].items()
+                        if key == 'internal_chat_message_metadata_passthrough'))
+    except (OSError, ValueError, TypeError, UnicodeError, KeyError, RecursionError):
+        return False
+    finally:
+        stream.seek(position)
+
+
 class Session:
     def __init__(self, path, stat, text_limit=MAX_TEXT):
         self.text_limit = text_limit
@@ -317,6 +475,8 @@ class Session:
         self.duplicates = {}
         self.collaborator_seen = {}
         self.caught_up = False
+        self.waiting_for_record_end = False
+        self.partial_record_fingerprint = None
 
     def entry(self, kind, text, ts, **extra):
         if kind in {'user', 'assistant', 'collaborator'}:
@@ -393,7 +553,7 @@ class Session:
                            'message_source', 'worker_event_id', 'worker_event_kind',
                            'worker_registration_id', 'worker_payload_hash') if key in incoming})
             return
-        if self.originator.casefold().startswith('codex desktop') and not self.parent_id and self.source != 'subagent':
+        if is_desktop_session(self) and not is_subagent_session(self):
             self.observe_desktop_questions(kind, p)
         if kind == "session_meta":
             # Forked/subagent rollouts also contain inherited parent session_meta.
@@ -617,7 +777,17 @@ class Session:
         if stat.st_size == self.offset:
             self.mtime = stat.st_mtime
             self.caught_up = True
+            self.waiting_for_record_end = False
+            self.partial_record_fingerprint = None
             return
+        fingerprint = (stat.st_size, stat.st_mtime_ns)
+        if self.waiting_for_record_end and self.partial_record_fingerprint == fingerprint:
+            # All complete records are already available. A stable partial EOF
+            # is waiting for its writer, not an unfinished initial scan. Avoid
+            # repeatedly rereading it until source bytes/mtime actually change.
+            return
+        self.waiting_for_record_end = False
+        self.partial_record_fingerprint = None
         with self.path.open("rb", buffering=1024 * 1024) as stream:
             stream.seek(self.offset)
             end = stat.st_size
@@ -631,6 +801,7 @@ class Session:
                 line = stream.readline(min(MAX_LINE + 1, end - begin))
                 position += len(line)
                 oversized = len(line) > MAX_LINE
+                oversized_header = oversized_tool_output_header(line) if oversized else None
                 oversized_compaction = (oversized and self.pending_final
                                         and _COMPACTION_HEADER.match(line[:160]))
                 while not line.endswith(b"\n") and position < end:
@@ -643,6 +814,8 @@ class Session:
                     # Do not advance over a partial last line, including split UTF-8.
                     self.offset = begin
                     self.caught_up = False
+                    self.waiting_for_record_end = True
+                    self.partial_record_fingerprint = fingerprint
                     break
                 self.offset = position
                 if oversized:
@@ -654,6 +827,10 @@ class Session:
                         matches = _COMPACTION_RESPONSE_ID.findall(stream.read(position - suffix))
                         if matches and matches[-1].decode('ascii') == self.pending_final[2]:
                             self.pending_final = None
+                    if oversized_header and any(entry['kind'] == 'tool_call' and not entry.get('done')
+                            and entry.get('call_id') == oversized_header['payload']['call_id'] for entry in self.timeline) \
+                            and validate_oversized_tool_output(stream, begin, position, oversized_header):
+                        self.read_record(oversized_header, begin)
                     self.skipped += 1
                     continue
                 try:
@@ -689,7 +866,14 @@ class Session:
             for index, position in enumerate(offsets, max(0, start - 1)):
                 stream.seek(position)
                 line = stream.readline(MAX_LINE + 1)
-                if len(line) > MAX_LINE or not line.endswith(b"\n"):
+                projected = None
+                if len(line) > MAX_LINE:
+                    projected = oversized_tool_output_header(line)
+                    while line and not line.endswith(b'\n') and stream.tell() < self.offset:
+                        line = stream.readline(min(65536, self.offset - stream.tell()))
+                    if not line.endswith(b'\n') or not projected or not validate_oversized_tool_output(stream, position, stream.tell(), projected):
+                        continue
+                elif not line.endswith(b"\n"):
                     continue
                 # One source line can emit both an abort marker and a final message.
                 ordinal = ordinal + 1 if position == previous_position else 0
@@ -701,12 +885,18 @@ class Session:
                 previous_position = position
                 parser = Session(self.path, stat)
                 parser.automation_input_id = replay.automation_input_id
-                parser.consume(json.loads(line))
+                parser.consume(projected if projected else json.loads(line))
                 replay.automation_input_id = parser.automation_input_id
                 emitted = list(parser.timeline)
                 if emitted:
                     entry = emitted[min(ordinal, len(emitted) - 1)]
                     entry["sequence"] = index + 1
+                    if projected:
+                        for call in reversed(entries):
+                            if call['kind'] == 'tool_call' and call.get('call_id') == entry.get('call_id'):
+                                call.update(done=True, pending=False, status=entry.get('status', ''),
+                                            exit_code=entry.get('exit_code', 0), duration=entry.get('duration'), failed=entry.get('failed', False))
+                                break
                     entries.append(entry)
         replay.timeline = deque(entries)
         replay.caught_up = True
@@ -750,7 +940,8 @@ class Session:
         alive = locked if lock_ids is not None else now - self.last_event < 180
         status = ("running" if active else "idle") if alive and (locked or active) else (
             "done" if self.completed and not active else "stopped")
-        if not self.caught_up:
+        display_ready = self.caught_up or self.waiting_for_record_end
+        if not display_ready:
             status = "loading"
         title = ('Agent · ' + self.agent_name) if self.source == 'subagent' and self.agent_name else self.title
         no_work_probe = (status == 'done' and self.entries_seen == 2 and self.tool_count == 0
@@ -759,14 +950,15 @@ class Session:
                          and not any(entry.get('image_count') for entry in self.conversation_tail))
         probe = (self.title == HEALTH_PROBE_PROMPT and self.originator == 'codex_exec'
                  and self.source == 'exec' and (no_work_probe or verified_probe_directory(self.cwd)))
-        return {"id": self.id, "title": title or ("Đang đọc nội dung phiên…" if not self.caught_up else "Chưa có lời nhắn người dùng"),
+        return {"id": self.id, "title": title or ("Đang đọc nội dung phiên…" if not display_ready else "Chưa có lời nhắn người dùng"),
                 "cwd": self.cwd, "project": workspace_label(self.cwd),
                 "originator": self.originator, "source": self.source,
                 "agent_name": self.agent_name, "parent_id": self.parent_id, "system_probe": probe,
-                "desktop": self.originator.casefold().startswith("codex desktop"), "model": self.model,
+                "desktop": is_desktop_session(self), "model": self.model,
                 "start": self.start, "turn_start": self.turn_start, "last_activity": self.fresh(),
                 "status": status, "lock_present": locked, "rollout_activity": self.last_event,
-                "data_ready": self.caught_up, "entries_seen": self.entries_seen, "tool_count": self.tool_count,
+                "data_ready": display_ready, "waiting_for_record_end": self.waiting_for_record_end,
+                "entries_seen": self.entries_seen, "tool_count": self.tool_count,
                 "last_assistant": self.last_assistant[:400]}
 
 
@@ -821,6 +1013,11 @@ class SessionCache:
                     or self.fingerprint(path, offset) != data["fingerprint"]):
                 return None
             state = data["state"]
+            if (data.get('oversized_tool_output_metadata') is not True and state.get('skipped', 0)
+                    and any(entry.get('kind') == 'tool_call' and not entry.get('done') for entry in data['timeline'])):
+                # Only old checkpoints susceptible to a lost terminal tool
+                # output need an authoritative replay. Unrelated caches stay warm.
+                return None
             index = array('Q')
             index.frombytes(blob[44 + length:])
             if sys.byteorder != "little":
@@ -885,8 +1082,8 @@ class SessionCache:
                     first = next((entry for entry in early.timeline if entry['kind'] == 'user'), None)
                     if first and first.get('automation'):
                         session.title = safe_text(' '.join(first['text'].split()), 4096)
-            if ('async_questions' not in state and session.originator.casefold().startswith('codex desktop')
-                    and not session.parent_id and session.source != 'subagent'):
+            if ('async_questions' not in state and is_desktop_session(session)
+                    and not is_subagent_session(session)):
                 # Older checkpoints have no question state. Recover recent prompts
                 # without invalidating the complete transcript index.
                 begin = max(0, offset - 512 * 1024)
@@ -949,6 +1146,7 @@ class SessionCache:
                     entry.update(text="", lazy=True)
                 timeline.append(entry)
             data = {"version": self.VERSION, "question_reply_metadata": True, "lazy_message_metadata": True,
+                    "oversized_tool_output_metadata": True,
                     "incoming_messages_metadata": True, "worker_event_metadata": True, "automation_message_metadata": True, "path": str(session.path.resolve()),
                     "identity": list(session.identity), "offset": session.offset,
                     "source_size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "mtime": session.mtime,
@@ -1276,7 +1474,14 @@ def active_desktop_rollouts(root, since, refresh_bucket):
 
 
 def is_desktop_session(session):
-    return session.originator.casefold().startswith('codex desktop')
+    return desktop_launch_source(session.originator, session.source)
+
+
+def desktop_launch_source(originator, source):
+    # Exec workers can inherit the Desktop launch label. Their actual executor
+    # role wins over that label; legacy Desktop headers still use vscode/cli.
+    return (source != 'exec' and isinstance(originator, str)
+            and originator.casefold().startswith('codex desktop'))
 
 
 def is_subagent_session(session):
@@ -2121,11 +2326,11 @@ class Monitor:
                     "account_sources": {"summaries_rows": _EMAILS["rows"],
                                          "registered_groups": sum(a["registered"] for a in accounts),
                                          "log_only": sum(not a["registered"] for a in accounts)},
-                    "sessions": items, "parsed_sessions": sum(s.caught_up for s in self.files.values()),
+                    "sessions": items, "parsed_sessions": sum(s.caught_up or s.waiting_for_record_end for s in self.files.values()),
                     "total_sessions": len(self.files), "discovery_complete": self.discovered,
                     "metrics_ready": self.metrics_ready,
                     "speed_as_of": self.speed_as_of, "speed_source": "request_logs.output_generation_ms",
-                    "loading_sessions": sum(not s.caught_up for s in self.files.values()) + int(not self.discovered),
+                    "loading_sessions": sum(not (s.caught_up or s.waiting_for_record_end) for s in self.files.values()) + int(not self.discovered),
                     "warnings": self.warnings + ([self.log_warning] if self.log_warning else [])}
             if wall_view:
                 # Reuse the single shared refresh above. Everything below reads caches only.
@@ -2458,7 +2663,7 @@ def _resume_rollout_metadata(thread_id, require_source=False):
             originator = metadata.get('originator', '')
             if not isinstance(originator, str) or not originator:
                 continue
-            result = {'desktop': originator.casefold().startswith('codex desktop'),
+            result = {'desktop': desktop_launch_source(originator, metadata.get('source')),
                       'cwd': safe_text(metadata.get('cwd') or indexed.get('cwd'), 32000),
                       'title': safe_text(indexed.get('title') or 'Phiên CLI ' + thread_id[:8], 200)}
             if require_source:

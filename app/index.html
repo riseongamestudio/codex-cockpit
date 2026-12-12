@@ -959,34 +959,44 @@ function closeOverlay(){if(!overlayId)return;rememberDetail(views.overlay);views
 function readHash(){let id='';try{id=new URLSearchParams(location.hash.slice(1)).get('s')||'';}catch{}if(/^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|unknown)$/.test(id)){if(overlayId!==id)showOverlay(id);}else if(overlayId)closeOverlay();}
 // Last full (6-unit) feed per card: the quick /api/state render must never show the short feed in 'Đủ' density.
 const fullFeeds=new Map();
-async function refresh(){
+let catalogFetchedAt=0,catalogRequestKey='',forceCatalogRefresh=false;
+async function refresh(forceCatalog=false){
+ if(forceCatalog===true)forceCatalogRefresh=true;
  clearTimeout(timer);if(busy){queued=true;return;}if(document.hidden&&lastData&&!queued)return;
  busy=true;queued=false;const version=epoch;
  try{
   const p=params();p.set('source',settings.source);
-  if(settings.view==='split'||settings.density==='compact')p.set('feeds','none');
+  const selectedChatVisible=!!window.chatShell&&activePage==='tasks'&&!!selected;
+  const collectionVisible=!window.chatShell||activePage==='overview';
+  if(!collectionVisible||settings.view==='split'||settings.density==='compact')p.set('feeds','none');
   else if(settings.density==='full'&&(activePage==='tasks'||activePage==='overview')){
    p.set('feeds','full');
    if(lastData&&lastData.window===settings.window)p.set('feed_ids',visibleGroups(lastData,settings).groups.flatMap(g=>g.items.map(s=>s.id)).slice(0,60).join(','));
   }
-  const data=await api('/api/state',p);if(version!==epoch)return;
-  if(settings.density==='full')for(const s of data.sessions){
-   if(s.feed_units===6)fullFeeds.set(s.id,s.timeline);
-   else if(fullFeeds.has(s.id))s.timeline=fullFeeds.get(s.id);
+  const catalogKey=JSON.stringify([p.toString(),activePage,selectedChatVisible?selected:null]);
+  const catalogInterval=selectedChatVisible?9000:lastData?.loading_sessions?800:3000;
+  let data=lastData;
+  if(!data||forceCatalogRefresh||catalogRequestKey!==catalogKey||Date.now()-catalogFetchedAt>=catalogInterval){
+   data=await api('/api/state',p);if(version!==epoch)return;
+   forceCatalogRefresh=false;catalogFetchedAt=Date.now();catalogRequestKey=catalogKey;
+   if(collectionVisible&&settings.density==='full')for(const s of data.sessions){
+    if(s.feed_units===6)fullFeeds.set(s.id,s.timeline);
+    else if(fullFeeds.has(s.id))s.timeline=fullFeeds.get(s.id);
+   }
+   const present=new Set(data.sessions.map(s=>s.id));for(const id of fullFeeds.keys())if(!present.has(id))fullFeeds.delete(id);
+   renderState(data);window.CockdexStartup?.complete();
   }
-  const present=new Set(data.sessions.map(s=>s.id));for(const id of fullFeeds.keys())if(!present.has(id))fullFeeds.delete(id);
-  renderState(data);window.CockdexStartup?.complete();
   const work=[];
   const active=overlayId?views.overlay:['tasks','overview'].includes(activePage)&&settings.view==='split'&&selected?views.panel:null;
-  if(active&&!window.monitorControl?.owns(active.id)){const id=active.id,s=data.sessions.find(s=>s.id===id),key=JSON.stringify([id,settings.window,active.offset,s?.entries_seen,s?.status,s?.requests,s?.tokens,s?.errors,s?.pending_calls,s?null:Math.floor(Date.now()/3000)]);
+  if(active&&!window.monitorControl?.owns(active.id)){const id=active.id,s=data.sessions.find(s=>s.id===id),key=JSON.stringify([id,settings.window,active.offset,s?.entries_seen,s?.status,s?.requests,s?.tokens,s?.errors,s?.pending_calls,Math.floor(Date.now()/3000)]);
    if(active.requestKey!==key||!active.signature)work.push(requestDetail(active,key));
   }
-  const histories=[...cards.values()].filter(c=>['tasks','overview'].includes(activePage)&&canPageCard(c)&&c.history&&c.feed?.isConnected&&(c.historySeen!==c.session.entries_seen||c.historyStatus!==c.session.status));
+  const histories=collectionVisible?[...cards.values()].filter(c=>['tasks','overview'].includes(activePage)&&canPageCard(c)&&c.history&&c.feed?.isConnected&&(c.historySeen!==c.session.entries_seen||c.historyStatus!==c.session.status)):[];
   let cursor=0;for(let i=0;i<Math.min(3,histories.length);i++)work.push((async()=>{while(cursor<histories.length&&version===epoch){const card=histories[cursor++];await loadCardHistory(card);}})());
   await Promise.all(work);
   $('connection-dot').className='dot online';setText($('connection'),'Cập nhật '+new Date().toLocaleTimeString('vi-VN',{hour12:false}));
  }catch(e){window.CockdexStartup?.failed();$('connection-dot').className='dot stopped';setText($('connection'),'Mất kết nối · '+e.message);}
- finally{busy=false;if(!document.hidden)timer=setTimeout(refresh,queued||version!==epoch?0:lastData?.loading_sessions?800:3000);}
+ finally{busy=false;if(!document.hidden)timer=setTimeout(refresh,queued||version!==epoch?0:!window.chatShell||activePage==='overview'?lastData?.loading_sessions?800:3000:3000);}
 }
 function renderAccounts(data){
  const target=$('accounts-table');
@@ -1065,7 +1075,7 @@ function toggleDisplay(open){const panel=$('display-panel'),version=++panelTrans
 $('display-toggle').onclick=()=>toggleDisplay($('display-panel').hidden);
 document.addEventListener('click',event=>{if(!$('display-panel').hidden&&!event.target.closest('.display-control'))toggleDisplay(false);});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('display-panel').hidden){toggleDisplay(false);($('shell-filter')||$('display-toggle')).focus();event.preventDefault();event.stopImmediatePropagation();}});
-$('refresh-now').onclick=async()=>{const button=$('refresh-now'),started=performance.now();button.classList.add('refreshing');queued=true;await refresh();setTimeout(()=>button.classList.remove('refreshing'),Math.max(0,300-performance.now()+started));};
+$('refresh-now').onclick=async()=>{const button=$('refresh-now'),started=performance.now();button.classList.add('refreshing');queued=true;await refresh(true);setTimeout(()=>button.classList.remove('refreshing'),Math.max(0,300-performance.now()+started));};
 $('close-overlay').onclick=closeOverlay;$('overlay').onclick=e=>{if(e.target===$('overlay'))closeOverlay();};
 document.addEventListener('keydown',e=>{if(!overlayId)return;if(e.key==='Escape'){e.preventDefault();closeOverlay();}if(e.key==='Tab'){const focusable=[...$('overlay').querySelectorAll('button:not(:disabled),summary,[tabindex="0"]')].filter(el=>el.getClientRects().length);const first=focusable[0],last=focusable.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
 window.addEventListener('hashchange',readHash);document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(!document.hidden)refresh();});
